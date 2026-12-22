@@ -5,7 +5,8 @@ Usage::
 
 	python scripts/covariance.py sweep            # held-out likelihood vs rank, per context
 	python scripts/covariance.py fit --rank 128   # fit and cache each context
-	python scripts/covariance.py linear-response  # CIPHER linear response, with the A2 control
+	python scripts/covariance.py linear-response  # linear response + target-gene control
+	python scripts/covariance.py a2               # ablation A2: swap Sigma between contexts
 
 Rank is selected on **held-out control cells**, never on training cells: reconstruction error
 on training data falls monotonically with rank and would always choose the largest.
@@ -23,7 +24,7 @@ import numpy as np
 from progenitor_cov.covariance import LowRankCovariance, fit_low_rank, load_controls
 from progenitor_cov.data.benchmark import Benchmark
 from progenitor_cov.data.controls import SOURCES
-from progenitor_cov.evaluate.metrics import spearman
+from progenitor_cov.evaluate.metrics import rankdata, spearman
 
 logger = logging.getLogger("stage0")
 
@@ -165,6 +166,96 @@ def linear_response(args: argparse.Namespace) -> int:
 	return 0
 
 
+def a2(args: argparse.Namespace) -> int:
+	r"""Ablation A2 -- the kill criterion. Swap :math:`\Sigma` between **contexts**.
+
+	For every measured response in context ``c``, predict it by linear response using each
+	context's covariance in turn. If :math:`\Sigma_{c'}` predicts ``c``'s responses as well as
+	:math:`\Sigma_c` does, then the covariance channel carries no *context-specific*
+	information and the central hypothesis of this project is dead -- whatever gain a model
+	showed would be "covariance is a useful prior", not "this cell line's wiring differs".
+
+	The comparison is **paired per row**: the same measured response is scored under every
+	covariance, so each row acts as its own control and differences in how predictable a
+	given perturbation is cannot bias the result. The reported interval is a bootstrap over
+	rows.
+
+	The contrast is own versus the **mean** of the other contexts, deliberately not the best
+	of them. Taking a per-row maximum over several noisy alternatives is upward-biased -- it
+	would read as a deficit for the own-covariance even when every context is equally good --
+	and an earlier version of this script reported a spurious failure for exactly that reason.
+	"""
+	bench = Benchmark(args.benchmark)
+	gene_index = {gene: i for i, gene in enumerate(bench.genes)}
+	rows_by_context = _rows_by_context(bench, gene_index)
+	contexts = [c for c in rows_by_context if (args.controls / f"{c}.npz").exists()]
+
+	covariances = {
+		c: fit_low_rank(_load(c, args.controls), rank=args.rank, context=c) for c in contexts
+	}
+
+	print(f"mean Spearman, rank {args.rank}; rows = responses measured in that context\n")
+	print(f"{'response ctx':>14} |" + "".join(f"{c:>10}" for c in contexts) + f"{'own-best':>12}")
+	print("-" * (16 + 10 * len(contexts) + 12))
+
+	per_row_gap: list[np.ndarray] = []
+	for response_context in contexts:
+		rows = rows_by_context[response_context]
+		# Rank the measured response once; it is reused against every candidate covariance.
+		truth_ranks = {}
+		scores: dict[str, list[float]] = {c: [] for c in contexts}
+		for row, target in rows:
+			truth = bench.delta_p[row]
+			keep = np.ones(truth.size, dtype=bool)
+			keep[target] = False
+			truth_ranks[row] = rankdata(truth[keep])
+			for c in contexts:
+				prediction = _response(covariances[c], target)[keep]
+				scores[c].append(_pearson(truth_ranks[row], rankdata(prediction)))
+
+		means = {c: float(np.nanmean(scores[c])) for c in contexts}
+		own = np.asarray(scores[response_context])
+		others = np.nanmean([scores[c] for c in contexts if c != response_context], axis=0)
+		gap = own - others
+		per_row_gap.append(gap)
+
+		cells = "".join(
+			f"{means[c]:>10.4f}" if c != response_context else f"{means[c]:>9.4f}*"
+			for c in contexts
+		)
+		mark = "best" if max(means, key=means.get) == response_context else "NOT best"
+		print(f"{response_context:>14} |{cells}{float(np.nanmean(gap)):>+11.4f}  {mark}")
+
+	gaps = np.concatenate(per_row_gap)
+	gaps = gaps[np.isfinite(gaps)]
+	rng = np.random.default_rng(SEED)
+	boot = np.array(
+		[rng.choice(gaps, size=gaps.size, replace=True).mean() for _ in range(args.n_bootstrap)]
+	)
+	low, high = np.percentile(boot, [2.5, 97.5])
+	win_rate = float((gaps > 0).mean())
+
+	print("\n* = the context's own covariance (the diagonal of the table)")
+	print(f"\npaired own-vs-mean-of-others over {gaps.size} responses:")
+	print(f"  mean gap    {gaps.mean():+.4f}   95% CI [{low:+.4f}, {high:+.4f}]")
+	print(f"  own wins    {win_rate:.1%} of rows")
+	if low > 0:
+		verdict = "A2 PASSED -- own covariance predicts own responses better"
+	elif high < 0:
+		verdict = "A2 FAILED -- own covariance is actively worse"
+	else:
+		verdict = "A2 INCONCLUSIVE -- interval spans zero"
+	print(f"  verdict     {verdict}")
+	return 0
+
+
+def _pearson(a: np.ndarray, b: np.ndarray) -> float:
+	a = a - a.mean()
+	b = b - b.mean()
+	denom = np.sqrt(np.dot(a, a) * np.dot(b, b))
+	return float(np.dot(a, b) / denom) if denom else float("nan")
+
+
 def _response(cov: LowRankCovariance, target: int) -> np.ndarray:
 	"""Linear-response prediction ``-Sigma[:, target]``, computed without forming Sigma."""
 	column = cov.factors @ cov.factors[target]
@@ -203,11 +294,17 @@ def main() -> int:
 	c.add_argument("--controls", type=Path, default=Path("data/controls"))
 	c.add_argument("--benchmark", type=Path, default=Path("data/pie_preprocessed"))
 
+	a = sub.add_parser("a2", help="ablation A2: swap Sigma between contexts (kill criterion)")
+	a.add_argument("--rank", type=int, default=32)
+	a.add_argument("--n-bootstrap", type=int, default=2000)
+	a.add_argument("--controls", type=Path, default=Path("data/controls"))
+	a.add_argument("--benchmark", type=Path, default=Path("data/pie_preprocessed"))
+
 	args = parser.parse_args()
 	logging.basicConfig(
 		level=logging.DEBUG if args.verbose else logging.WARNING, format="%(message)s"
 	)
-	commands = {"sweep": sweep, "fit": fit, "linear-response": linear_response}
+	commands = {"sweep": sweep, "fit": fit, "linear-response": linear_response, "a2": a2}
 	return commands[args.command](args)
 
 

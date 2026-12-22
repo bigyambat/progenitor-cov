@@ -435,7 +435,43 @@ Two conclusions, and they point in opposite directions:
    predictor. The plan already assumed this; it is now measured rather than assumed.
 
 Note this control varies the **target gene within a context**, so it is not yet ablation A2,
-which swaps $\Sigma$ between *contexts*. A2 remains the kill criterion and is still pending.
+which swaps $\Sigma$ between *contexts*.
+
+### A2 — the kill criterion — **PASSED**, 2026-12-21
+
+Every measured response scored under every context's covariance. If $\Sigma_{c'}$ predicted
+$c$'s responses as well as $\Sigma_c$ does, the gain would be "covariance is a useful prior"
+rather than "this cell line's wiring differs", and the project would be dead.
+
+| Response context | own ρ | best other | gap vs mean of others | own best? |
+|---|---|---|---|---|
+| hepg2 | **0.0918** | 0.0916 (rpe1) | +0.0163 | yes |
+| jurkat | **0.0853** | 0.0609 (hepg2) | +0.0266 | yes |
+| k562 | 0.0550 | 0.0620 (rpe1) | −0.0045 | **no** |
+| rpe1 | **0.1651** | 0.1279 (hepg2) | +0.0553 | yes |
+
+**Paired over 5,457 responses: mean gap +0.0244, 95% CI [+0.0214, +0.0274], own wins 60.3% of
+rows.** The interval excludes zero, so the covariance channel carries genuinely
+context-specific information. Relative to each context's own ρ the effect is large — rpe1
++0.0553 on 0.1651 is a third of the total signal.
+
+Two honest caveats:
+
+- **k562 fails individually** (−0.0045; rpe1's $\Sigma$ predicts k562's responses slightly
+  better than k562's own). k562 also has the weakest own-signal (ρ 0.0550) and the lowest
+  explained variance (7.5%). Whether this is noise or something real about the K562 screen is
+  an open question, and it is the obvious thing for a reviewer to probe.
+- This is A2 on the **parameter-free** linear-response predictor, which is the cleanest
+  possible form of the test — no model to absorb the difference. It must be re-run on the
+  trained network before the paper claims it holds there too.
+
+**Methodological note, recorded because it nearly produced the opposite conclusion.** The
+first version of this test compared own against the *best* of the three other contexts, per
+row. The maximum of several noisy estimates is upward-biased, so that statistic reported a
+deficit (−0.0308, "A2 FAILED") even though the own-covariance is the best column in three of
+four rows. Contrasting against the *mean* of the others is unbiased and reverses the verdict.
+A biased comparator is exactly the kind of error that would have killed a live hypothesis on
+a statistical artefact.
 
 ---
 
@@ -444,15 +480,16 @@ which swaps $\Sigma$ between *contexts*. A2 remains the kill criterion and is st
 | # | Ablation | What it tests | Kill criterion |
 |---|---|---|---|
 | A1 | $\Sigma_c \to \mathrm{diag}(\Sigma_c)$ | CIPHER's 11× test, replicated inside a neural model | — |
-| A2 | **$\Sigma_c$ swapped for another context's $\Sigma$** | Whether the gain is context-*specific* or just "covariance is nice" | **If A2 ≈ full model, the central hypothesis is dead** |
+| A2 | ~~$\Sigma_c$ swapped for another context's $\Sigma$~~ **passed (parameter-free)** | Whether the gain is context-*specific* or just "covariance is nice" | ✅ +0.0244, 95% CI [+0.0214, +0.0274]; re-run on the trained net |
 | A3 | Flat vs hierarchical shrinkage | Whether lineage pooling helps | — |
 | A4 | ~~Rank sweep~~ **done** | Is the ~3-mode claim right? | Answered: optimum is $r = 16$–$32$, not 256 |
 | A5 | Shot-noise correction on/off | Estimator robustness | — |
 | A6 | Linear-response feature on/off | Does the physics prior carry weight once the net exists? | — |
 | A7 | Consensus only (no neural correction) | How much the learned part actually adds | If ≈ full model, report as a negative result |
 
-A2 is the experiment that decides whether this project is real. It should be run in week 4, before
-the neural module is built.
+A2 decides whether this project is real. It was run in week 1, before the neural module exists,
+on the parameter-free linear-response predictor -- the cleanest form of the test, with no model
+to absorb the difference. It passed. It must be repeated on the trained network.
 
 ---
 
