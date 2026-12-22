@@ -1,0 +1,360 @@
+# ProgenitorCov — Technical Plan
+
+**Hierarchically-shrunk, context-conditioned gene covariance for predicting perturbation
+responses in unseen cellular contexts.**
+
+Status: plan, pending approval. No code written yet.
+Last updated: 2026-12-21
+
+---
+
+## 1. The claim
+
+Every leading perturbation model predicts approximately the *cross-context average* response to a
+knockdown. The context-specific component — the entire point of a virtual cell — is missing.
+
+Arc's [Virtual Cell Challenge 2026 wrap-up](https://arcinstitute.org/news/virtual-cell-challenge-2026-wrap-up)
+(2026-11-19), measuring the top ten entries on validation lines:
+
+> Among the genes that respond significantly to a knockdown in a given line, the cosine similarity
+> between the predicted responses to a target in different lines ranged from **0.77 to 0.89**,
+> compared with **0.55 for the measured responses**... the line-specific component of the response
+> that the models did predict was small (**a slope of 0.02 to 0.13**, compared with 1.02 for a
+> replicate).
+
+Meanwhile, the current best model for unseen-context generalization,
+[PIE](https://doi.org/10.64898/2026.10.02.756297) (Arc, 2026-10), represents a cellular context as:
+
+1. a text embedding of the cell line's Cellosaurus entry, and
+2. **the control-cell mean expression per gene** ("Control Mean Evidence ... It is always present").
+
+PIE's own exact-Shapley ablation shows the context channels contribute almost nothing: of the 0.184
+AUPRC gain from all five input groups on unseen contexts, Same-pert Evidence and Perturbation
+Knowledge Sources account for **0.169**.
+
+**The untried channel is the second moment.**
+[CIPHER](https://pmc.ncbi.nlm.nih.gov/articles/PMC12363937/) (2025) showed, via linear response
+theory, that baseline gene–gene covariance in unperturbed cells governs transcriptome-wide
+perturbation outcomes:
+
+$$\Delta X = \Sigma u$$
+
+and that zeroing the off-diagonals while **retaining per-gene variances** degrades prediction
+**11-fold**. Gene–gene correlations also transferred across independent studies of the same cell
+type. No perturbation-prediction model conditions on $\Sigma_c$.
+
+### Hypothesis (falsifiable)
+
+> The context-specific residual that SOTA leaves on the table is recoverable from the target
+> context's baseline gene–gene covariance, which is measurable without performing a single
+> perturbation. Conditioning a prediction head on a hierarchically-shrunk, low-rank estimate of
+> $\Sigma_c$ will (a) raise the context-specificity slope $\beta$ materially above the 0.02–0.13
+> band, and (b) improve DE-set metrics on held-out contexts.
+
+### Where "lineage" enters
+
+Not as training-data ordering — that framing was wrong. $\Sigma_c$ for $G$ genes has $G(G+1)/2$ free
+parameters estimated from $O(10^4)$ control cells: hopelessly rank-deficient. The fix is a
+**hierarchical prior over a cell ontology**, where each context shrinks toward its parent node:
+
+$$\Sigma_c = \lambda_c \hat{\Sigma}_c + (1-\lambda_c)\, \Sigma_{\mathrm{parent}(c)}$$
+
+Rare or shallowly-sequenced contexts borrow regulatory wiring from their lineage ancestor. That is
+progenitor-conditioned covariance, stated as an estimator rather than a curriculum.
+
+---
+
+## 2. Scope decisions (locked)
+
+| Decision | Choice |
+|---|---|
+| Deliverable | Methods paper / bioRxiv preprint with a public benchmark table |
+| Compute | MacBook + Google Colab Pro ($20/mo) |
+| Lineage scope | Coarse cell-line ontology on public data (see §3.3) |
+| Architecture | Hybrid: meta-analytic consensus + neural covariance-conditioned correction |
+| Primary benchmark | Replogle–Nadig leave-one-cell-line-out, PIE's protocol |
+
+**Honest limitation, stated up front.** The only public CRISPRi perturbation data with a true
+progenitor→differentiated trajectory is the X-Atlas/Pisces iPSC Multi-Diff screen (5.1M cells, 10
+differentiating cell types). It is **not released** — the HuggingFace repo holds 24.3 kB of README
+and license, and the [release-timeline issue](https://github.com/Xaira-Therapeutics/X-Cell/issues/3)
+has been open since April 2026 without an answer. What we can build is a three-level ontology over
+cell lines. The hierarchical-shrinkage machinery is tested honestly; the developmental-trajectory
+claim is not made.
+
+---
+
+## 3. Data
+
+### 3.1 Primary benchmark corpus (Replogle–Nadig)
+
+PIE's reported shape: four cell lines, **611,211 cells**, **6,642 genes**, 1,259–1,273 training
+perturbations per fold. This is small enough to work with end-to-end on Colab.
+
+| Source | Contexts | Access | License |
+|---|---|---|---|
+| Replogle et al. 2022 | K562 (gwps + essential), RPE1 | [Zenodo 13350497](https://zenodo.org/records/13350497) (scPerturb h5ad, 11.5 GB) or [Figshare+ 20029387](https://plus.figshare.com/articles/dataset/_/20029387) (incl. small pseudobulk files) | CC BY 4.0 |
+| Nadig et al. 2025 | HepG2, Jurkat | GEO `GSE264667` (408K cells) | open |
+
+Convenience loaders exist in [`pertpy`](https://pertpy.scverse.org/) (`pertpy.data.replogle_2022_*`).
+
+### 3.2 Secondary corpus (8-context extension, §7.2)
+
+| Source | Contexts | Access |
+|---|---|---|
+| VCC 2025 | H1 hESC (~300K cells) | `gs://arc-institute-virtual-cell-atlas/virtual-cell-challenge/` |
+| Nourreddine et al. 2026 | KOLF2.1J iPSC (2.8M cells) | [Figshare+ 27261219](https://plus.figshare.com/articles/dataset/_/27261219), CC BY 4.0. Use the 43.5 GB `KOLF_Strong_Perturbations.h5ad`, not the 176 GB full atlas |
+| X-Atlas/Orion | HCT116, HEK293T | public |
+
+**Not usable:** X-Atlas/Pisces (unreleased), Nourreddine raw FASTQs (restricted — KOLF2.1J
+Y-chromosome reads require Jackson Labs permission).
+
+### 3.3 The ontology
+
+```
+root
+├── pluripotent ──── H1 (hESC), KOLF2.1J (iPSC)          [secondary corpus]
+├── hematopoietic ── K562 (CML, erythroleukemic), Jurkat (T-ALL)
+└── epithelial ───── RPE1 (retinal), HepG2 (hepatocyte), HCT116 (colorectal), HEK293T (kidney)
+```
+
+In the primary 4-context benchmark each parent has exactly two children, so leave-one-context-out
+leaves each held-out context with exactly one sibling. That is the weakest possible test of
+hierarchical shrinkage and is precisely why the 8-context extension matters.
+
+### 3.4 Preprocessing
+
+Required artifacts, cached once to Drive and never recomputed:
+
+- `labels/{context}.parquet` — per (perturbation, gene): DE call $y$, $\log_2$FC $\ell$, pseudobulk
+  delta $\Delta$, standard error. Derived from pseudobulk files, not single cells.
+- `controls/{context}.npz` — control single-cell matrix, log1p CP10k, genes restricted to the
+  harmonized 6,642-gene axis. This is the *only* single-cell data we keep.
+- `cov/{context}_r{r}.npz` — $W_c \in \mathbb{R}^{G \times r}$, $d_c \in \mathbb{R}^{G}$.
+
+Expected footprint: well under 10 GB total, versus ~55 GB of raw downloads.
+
+---
+
+## 4. Method
+
+A sample is a (context $c$, perturbation $p$) pair. For every measured gene $g$ we predict the DE
+call $y_{cpg}$, the log fold change $\ell_{cpg}$, and the pseudobulk delta $\Delta_{cpg}$ — the same
+three labels and the same losses as PIE, so the numbers are directly comparable.
+
+### Stage 0 — Context covariance operator
+
+From the control cells of context $c$ (available even for a held-out context), estimate
+
+$$\Sigma_c \approx W_c W_c^\top + D_c, \qquad W_c \in \mathbb{R}^{G \times r},\ r \in \{8..256\}$$
+
+Three issues, each an ablation axis:
+
+1. **Shot noise.** Raw count covariance has a Poisson-inflated diagonal. Correct it
+   (subtract estimated per-gene sampling variance) or use analytic Pearson residuals. CIPHER's
+   handling is the reference.
+2. **Shrinkage.** Ledoit–Wolf toward a scaled identity, probabilistic PCA, or truncated SVD.
+3. **Hierarchical pooling.** $\lambda_c$ chosen by cell count (James–Stein style) or by
+   cross-validation on held-in contexts. $\Sigma_{\mathrm{parent}}$ is the precision-weighted pool of
+   that node's training-context estimates — a held-out context never contributes to its own parent.
+
+### Stage 1 — Consensus transfer (statistical floor)
+
+For each perturbation $p$, a DerSimonian–Laird random-effects meta-analysis across training contexts
+that measured $p$, yielding a consensus $\bar{\ell}_{pg}$, its standard error, and the
+between-context heterogeneity $\tau^2_{pg}$. This is a stronger version of the `perturbation mean`
+baseline and is essentially what Illumina's first-place CellularAI algorithm does.
+
+### Stage 2 — Linear-response propagation (physics floor)
+
+Invert CIPHER in the training contexts to recover a context-independent perturbation force, then
+propagate it through the *target* context's wiring:
+
+$$\hat{u}_p = \hat\Sigma^{+}_{\mathrm{train}}\, \bar{\ell}_p \qquad\longrightarrow\qquad
+\hat{\ell}^{\mathrm{LR}}_{c,p} = \Sigma_c\, \hat{u}_p$$
+
+With the low-rank form, $\Sigma_c \hat u_p = W_c (W_c^\top \hat u_p) + D_c \hat u_p$ — an
+$O(Gr)$ operation, never materializing $\Sigma_c$. This is a parameter-free predictor and the
+sharpest test of the physics on its own.
+
+### Stage 3 — ProgenitorCov-Net (the learned correction)
+
+**Per-gene input channels.** The novelty is the first two:
+
+| Channel | Content | New? |
+|---|---|---|
+| Context wiring | $w_{cg} \in \mathbb{R}^r$ (gene $g$'s loading in $\Sigma_c$), $d_{cg}$, $\mu_{cg}$ | **yes** (PIE has $\mu$ only) |
+| Linear response | $(\Sigma_c \hat u_p)_g$ from Stage 2 | **yes** |
+| Target wiring | $w_{c,\mathrm{target}(p)} \in \mathbb{R}^r$ — the knocked-down gene's loading *in the test context* | **yes** |
+| Consensus | $\bar{\ell}_{pg}$, $\tau^2_{pg}$, SE, $n$ contexts, up/down fractions | = PIE Same-pert |
+| Same-context | response stats for other perturbations in $c$ | = PIE Same-context (correctly empty for held-out $c$) |
+| Prior knowledge | ESM2, STRING, GO on the target gene | = PIE Knowledge Sources (optional, phase 2) |
+
+**Trunk — attention in the module basis.** Rather than attending over $G = 6{,}642$ gene tokens,
+project into the $r$ eigengene modules of $\Sigma_c$, run a small bidirectional transformer over
+those $r$ tokens, and decode back to genes via $W_c$. The context's covariance literally *defines*
+the token basis, so the architecture is context-conditioned by construction. CIPHER's finding that
+genome-wide responses propagate through roughly three dominant modes is the justification that small
+$r$ suffices. Cost is $O(r^2)$ attention instead of $O(G^2)$ — this is what makes it a Colab model.
+
+**Heads and losses (mirroring PIE so scores are comparable):**
+- DE: two logits, cross-entropy with inverse-class-frequency weighting
+- LFC: scalar, Huber ($\kappa=1$) + zero-margin sign hinge, target gene down-weighted
+- $\Delta$: two-hot binned cross-entropy over 17 bins (13 when RPE1 is held out)
+
+**Gated residual output.**
+
+$$\hat{\ell}_{c,p} = \bar{\ell}_p + g_\theta(\cdot) \odot \mathrm{Net}_\theta(\cdot)$$
+
+The learned gate lets the model fall back to consensus where evidence is weak — the same
+defensive structure the third-place X-team used, and the reason we should not lose to the baseline
+we build on.
+
+---
+
+## 5. Evaluation
+
+### 5.1 Primary — Replogle–Nadig LOCO, unseen contexts
+
+Four folds, each holding out one cell line. Metrics via
+[`cell-eval2`](https://github.com/ArcInstitute/cell-eval2) (AUPRC, Jaccard, DE direction accuracy,
+Spearman LFC, Spearman effect size, Discrimination Score L1).
+
+Published numbers to beat, **unseen contexts** (PIE Fig. 2):
+
+| Model | AUPRC | Spearman LFC | Spearman effect size |
+|---|---|---|---|
+| PIE, all inputs removed (ablation floor) | 0.238 | — | — |
+| Rhaister-O (strongest prior baseline) | 0.344 | 0.591 | **0.741** |
+| **PIE (current SOTA)** | **0.424** | **0.664** | 0.734 |
+| ProgenitorCov — target | **> 0.45** | **> 0.68** | ≥ 0.74 |
+
+Jointly unseen context *and* perturbation (PIE: AUPRC 0.239, Disc-L1 0.643; context mean: 0.088,
+0.502) is reported as a secondary regime.
+
+### 5.2 Headline secondary — the context-specificity slope
+
+This is the paper's money figure and measures the thing the field admits it is missing. After
+removing the cross-context mean response, regress predicted on measured:
+
+$$(\hat{\ell}_{c,p} - \bar{\ell}_p) \;\sim\; \beta \,(\ell_{c,p} - \bar{\ell}_p)$$
+
+restricted to genes significantly responding in $c$. Reference points from Arc's own analysis:
+**0.02–0.13 for the VCC 2026 top ten; 1.02 for an experimental replicate.** Target: $\beta > 0.3$.
+Also report cross-line cosine similarity of predicted responses against the 0.55 measured / 0.91–0.95
+replicate anchors.
+
+### 5.3 Baselines we re-run ourselves
+
+Published numbers are not reproducible splits. Re-run in-protocol: context mean, perturbation mean,
+meta-analytic consensus (our Stage 1), linear response (our Stage 2), and
+[State](https://github.com/ArcInstitute/State) (public weights and code). Report PIE and Rhaister-O
+as published numbers with an explicit protocol caveat.
+
+---
+
+## 6. Ablations — the actual scientific content
+
+| # | Ablation | What it tests | Kill criterion |
+|---|---|---|---|
+| A1 | $\Sigma_c \to \mathrm{diag}(\Sigma_c)$ | CIPHER's 11× test, replicated inside a neural model | — |
+| A2 | **$\Sigma_c$ swapped for another context's $\Sigma$** | Whether the gain is context-*specific* or just "covariance is nice" | **If A2 ≈ full model, the central hypothesis is dead** |
+| A3 | Flat vs hierarchical shrinkage | Whether lineage pooling helps | — |
+| A4 | Rank sweep $r \in \{8,32,64,128,256\}$ | Is the ~3-mode claim right? | — |
+| A5 | Shot-noise correction on/off | Estimator robustness | — |
+| A6 | Linear-response feature on/off | Does the physics prior carry weight once the net exists? | — |
+| A7 | Consensus only (no neural correction) | How much the learned part actually adds | If ≈ full model, report as a negative result |
+
+A2 is the experiment that decides whether this project is real. It should be run in week 4, before
+the neural module is built.
+
+---
+
+## 7. Phasing
+
+### 7.1 Core (weeks 1–8)
+
+| Week | Deliverable | Gate |
+|---|---|---|
+| 1–2 | Data acquisition, harmonization to the 6,642-gene axis, cached artifacts | Artifact shapes match PIE's reported 611,211 cells |
+| 3 | Covariance estimators + CIPHER reproduction | Reproduce the ~11× diagonal-ablation collapse on K562 |
+| 4 | Stages 1–2 + **ablation A2** | **Go/no-go: wrong-context $\Sigma$ must underperform correct $\Sigma$** |
+| 5–7 | ProgenitorCov-Net, training loop, `cell-eval2` integration | Beats consensus floor on ≥1 fold |
+| 8 | Full 4-fold LOCO + ablations A1, A3–A7 | Benchmark table complete |
+
+### 7.2 Extension (weeks 9–10)
+
+Add H1, KOLF2.1J, HCT116, HEK293T → 8 contexts, 3-level ontology with 2–4 children per node. This is
+where hierarchical shrinkage has something real to borrow, and where a positive A3 result would
+actually mean something.
+
+### 7.3 Writeup (weeks 11–12)
+
+Preprint + public repo. Target venue: bioRxiv, then a methods journal or the ML-for-biology workshop
+circuit.
+
+---
+
+## 8. Compute feasibility
+
+The numbers work out comfortably, which is the single best thing about this project:
+
+- $\Sigma_c$ at $G = 6{,}642$: 44M entries, **176 MB fp32**. Never materialized at inference — the
+  low-rank form is $O(Gr)$.
+- Truncated SVD of a control matrix (~$10^4$–$10^5$ cells × 6,642 genes) fits in Colab RAM.
+- PIE itself converges in **1,518–2,631 optimizer steps** at lr $10^{-4}$. ProgenitorCov-Net attends
+  over $r \le 256$ tokens rather than 6,642 genes, so it is strictly cheaper.
+- Estimated **15–30 min/run on a T4**; 4 folds × ~20 configs ≈ 80 runs ≈ 20–40 GPU-hours total,
+  spread over the project. Within Colab Pro.
+
+The binding constraint is **download bandwidth and Drive storage**, not GPU. Mitigation: pull the
+large h5ad files once, extract control cells and pseudobulk immediately, delete the originals.
+
+---
+
+## 9. Risks
+
+| # | Risk | Mitigation |
+|---|---|---|
+| R1 | Too few control cells for stable $\Sigma$ at high $r$ | Rank sweep A4; hierarchical pooling; low-rank + diagonal form. Falsified by A2. |
+| R2 | 4 contexts is a trivial ontology — shrinkage has nothing to borrow | §7.2 extension to 8 contexts |
+| R3 | Cannot reproduce PIE's exact folds (Appendix B.3; code availability unconfirmed) | Re-run our own baselines in-protocol; cite PIE's numbers with a caveat; publish our split definitions |
+| R4 | Covariance signal is confounded with batch/depth | Regress out gemgroup/batch before covariance; A2 is the clean control |
+| R5 | Colab session limits / preemption | Checkpoint every N steps to Drive; keep per-run wall time under 30 min |
+| R6 | Scooped — the field is moving monthly (PIE Oct, State Aug, VCC Nov) | Covariance conditioning is unclaimed as of Dec 2026; move fast, preprint early. Re-check the literature at week 6. |
+
+**Negative results are publishable here.** If A2 shows context-specific covariance carries no
+transferable signal, that directly contradicts the implication of CIPHER's cross-study transfer
+result and is worth reporting given how confidently the field now asserts covariance is
+"non-negotiable."
+
+---
+
+## 10. Repository layout (proposed)
+
+```
+progenitor-cov/
+├── PLAN.md
+├── pyproject.toml
+├── progenitor_cov/
+│   ├── data/          # download, harmonize, pseudobulk, cache
+│   ├── ontology.py    # the cell-ontology tree + shrinkage weights
+│   ├── covariance/    # estimators: svd, ledoit_wolf, ppca, hierarchical, shot-noise
+│   ├── baselines/     # context mean, perturbation mean, consensus, linear response
+│   ├── model/         # ProgenitorCov-Net: channels, module-basis trunk, heads, gate
+│   ├── eval/          # cell-eval2 wrapper, context-specificity slope
+│   └── splits.py      # LOCO fold definitions, published for reproducibility
+├── notebooks/         # Colab entry points, one per phase
+└── results/           # benchmark tables, figures
+```
+
+---
+
+## 11. Open questions for later
+
+- Does $\Sigma$ estimated from *perturbed* cells (pooled across knockdowns) beat $\Sigma$ from
+  controls alone? More cells, but contaminated by the effects we are predicting.
+- Can $\hat{u}_p$ be made context-dependent without losing the transfer property that makes the
+  method work?
+- Does the module basis learned from $\Sigma_c$ align with known pathway structure (GO enrichment on
+  the top eigengenes)? A strong interpretability figure if so.
