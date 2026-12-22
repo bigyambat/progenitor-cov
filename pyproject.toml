@@ -36,6 +36,10 @@ torch = [
     "torch>=2.2",
 ]
 dev = [
+    # Reference implementations the NumPy metrics in `evaluate/metrics.py` are pinned
+    # against in tests. Deliberately NOT runtime dependencies.
+    "scikit-learn>=1.4",
+    "scipy>=1.12",
     "ruff>=0.6",
     "pytest>=8.0",
 ]

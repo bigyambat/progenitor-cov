@@ -76,10 +76,7 @@ class RemoteDataset:
 
 	def url(self, filename: str) -> str:
 		prefix = f"{self.subpath}/" if self.subpath else ""
-		return (
-			f"{HF_ENDPOINT}/datasets/{self.repo_id}/resolve/"
-			f"{self.revision}/{prefix}{filename}"
-		)
+		return f"{HF_ENDPOINT}/datasets/{self.repo_id}/resolve/{self.revision}/{prefix}{filename}"
 
 
 #: Preprocessed Replogle-Nadig labels, gene axis and control means.
@@ -107,9 +104,11 @@ def _download(url: str, dest: Path, *, chunk: int = 1 << 20) -> Path:
 	dest.parent.mkdir(parents=True, exist_ok=True)
 	part = dest.with_suffix(dest.suffix + ".part")
 	try:
-		with urllib.request.urlopen(url, timeout=120) as response:  # noqa: S310
-			with part.open("wb") as handle:
-				shutil.copyfileobj(response, handle, chunk)
+		with (
+			urllib.request.urlopen(url, timeout=120) as response,  # noqa: S310
+			part.open("wb") as handle,
+		):
+			shutil.copyfileobj(response, handle, chunk)
 	except urllib.error.HTTPError as err:
 		part.unlink(missing_ok=True)
 		raise RuntimeError(f"failed to download {url}: HTTP {err.code}") from err

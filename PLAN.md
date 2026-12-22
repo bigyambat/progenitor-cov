@@ -308,6 +308,47 @@ restricted to genes significantly responding in $c$. Reference points from Arc's
 Also report cross-line cosine similarity of predicted responses against the 0.55 measured / 0.91–0.95
 replicate anchors.
 
+### 5.2b Harness validation — measured 2026-12-21
+
+Baselines fitted strictly on each fold's training rows, scored on `unseen_ctx` (3,712 test
+rows over four folds):
+
+| Model | AUPRC | ρ LFC | ρ effect (per-row) | ρ magnitude |
+|---|---|---|---|---|
+| `global_mean` | 0.2349 | 0.3504 | 0.2161 | — (undefined) |
+| `pert_mean` | 0.2533 | 0.5865 | 0.2234 | 0.6830 |
+| `context_shift` | 0.2533 | 0.4895 | 0.2234 | 0.6830 |
+| *PIE, all inputs removed* \* | *0.238* | | | |
+| *Rhaister-O* \* | *0.344* | *0.591* | | *0.741* |
+| *PIE (SOTA)* \* | *0.424* | *0.664* | | *0.734* |
+
+\* published, same splits and preprocessing, not re-run here.
+
+**Two independent anchors say the harness is correct.** `global_mean` scores 0.2349 against
+PIE's published all-inputs-removed floor of 0.238 — and that is the right comparison, because
+a model with every informative input ablated *is* a global mean. Separately, `pert_mean`
+reaches ρ LFC 0.5865 against Rhaister-O's 0.591. Two different metrics landing within ~0.005
+of two independently published numbers is not a coincidence; AUPRC, Spearman and the fold
+definitions are all behaving.
+
+Three further consistency checks passed:
+
+- On `unseen_pert` and `unseen_ctx_pert`, `pert_mean` scores *identically* to `global_mean`.
+  That must happen — a held-out perturbation has no training row to average — and confirms
+  the fold construction and the fallback path.
+- `global_mean`'s ρ magnitude is undefined, not zero: it emits one vector for every row, so
+  its effect magnitude is constant and the rank correlation genuinely does not exist.
+- `context_shift` does not beat `pert_mean` on AUPRC. Adding the target context's control
+  *mean* buys nothing. That is the first direct evidence for the project's premise — the
+  first moment is already saturated, which is why the second moment is the thing to try.
+
+**Open discrepancy, recorded rather than smoothed over.** The published "Spearman effect size"
+column (~0.74 for *every* model, including the prior best) cannot be the per-row, per-gene
+correlation we compute, where baselines score ~0.22. Correlating each row's effect *magnitude*
+across rows reproduces the right scale (0.683 for `pert_mean`), so `rho_magnitude` is reported
+as a best-effort reconstruction. This is inferred from the numbers, not from a definition, and
+must be confirmed against `cell-eval2` before any head-to-head claim rests on that column.
+
 ### 5.3 Baselines we re-run ourselves
 
 Published numbers are not reproducible splits. Re-run in-protocol: context mean, perturbation mean,

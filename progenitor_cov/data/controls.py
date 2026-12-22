@@ -91,10 +91,7 @@ SOURCES: dict[str, ControlSource] = {
 	),
 	"rpe1": ControlSource(
 		context="rpe1",
-		url=(
-			"https://zenodo.org/records/13350497/files/"
-			"ReplogleWeissman2022_rpe1.h5ad?download=1"
-		),
+		url=("https://zenodo.org/records/13350497/files/ReplogleWeissman2022_rpe1.h5ad?download=1"),
 		note="Replogle 2022 RPE1 essential-scale screen, day 7 (scPerturb harmonized).",
 	),
 	"hepg2": ControlSource(
