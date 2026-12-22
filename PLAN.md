@@ -374,6 +374,71 @@ as published numbers with an explicit protocol caveat.
 
 ---
 
+## 5.4 Stage 0 results — measured 2026-12-21
+
+### Rank selection answers A4 early, and the plan was wrong
+
+Held-out log-likelihood on a 20% split of each context's control cells (one SVD per context,
+truncated — `LowRankCovariance.truncate`):
+
+| Context | Train cells | Best rank | Variance explained |
+|---|---|---|---|
+| hepg2 | 3,981 | **32** | 12.0% |
+| jurkat | 9,610 | **32** | 8.7% |
+| k562 | 8,553 | **32** | 7.5% |
+| rpe1 | 9,188 | **16** | 9.6% |
+
+Every context turns over at **rank 16–32**, and likelihood degrades sharply beyond it — rank
+512 is worse than rank 1. This refutes this document's earlier assumption that "with ~5k
+cells, $r = 256$ is already generous"; 256 is well into the over-fitting regime. **Set
+$r = 32$.** The sweep is also strikingly insensitive to sample size: jurkat has 2.4× hepg2's
+cells and lands on the same rank, which suggests the optimum reflects the spectrum of the
+biology rather than the amount of data. A4 is therefore answered before the net exists, which
+is the right order.
+
+The low explained variance (7.5–12%) is itself informative: control-cell expression is
+dominated by near-independent per-gene variation, and the shared structure the method relies
+on is a thin layer on top of it.
+
+### The "reproduce CIPHER's 11× collapse" gate was ill-posed — replaced
+
+That gate cannot be run as written, for a structural reason. CIPHER's ablation zeroes
+off-diagonals while keeping variances; but under linear response a *diagonal* $\Sigma$ predicts
+**exactly zero** response in every gene except the knockdown target. The ablated model has no
+off-target signal at all, so the ratio is degenerate rather than 11×. (Posing it instead as
+gene imputation within control cells gives 1.06×, which measures something else entirely and
+should not be reported as a CIPHER replication.)
+
+**Replacement gate — linear response against measured responses.** A CRISPRi knockdown of gene
+$p$ is $u = -e_p$, so linear response predicts $-\Sigma_c[:, p]$, the covariance column of the
+targeted gene. This is directly falsifiable against measured `delta_p` with no fitting at all.
+Spearman over genes, excluding the target's own trivially-predicted knockdown:
+
+| Context | Rows | Correct column | Diagonal | **Wrong** column | Ratio |
+|---|---|---|---|---|---|
+| hepg2 | 1,253 | 0.0918 | 0.0 | 0.0177 | 5.20× |
+| jurkat | 1,439 | 0.0853 | 0.0 | 0.0356 | 2.40× |
+| k562 | 1,314 | 0.0550 | 0.0 | 0.0275 | 2.00× |
+| rpe1 | 1,453 | 0.1651 | 0.0 | 0.0952 | 1.73× |
+| **mean** | | **0.0993** | **0.0** | **0.0440** | **2.3×** |
+
+Two conclusions, and they point in opposite directions:
+
+1. **The signal is real and target-specific.** The correct covariance column beats a wrong
+   column from the *same* matrix by 1.7–5.2×. That control matters more than the headline
+   number: it rules out "covariance columns merely look like responses". Parameter-free
+   linear response, with no training whatsoever, extracts genuine perturbation-specific
+   structure from control cells alone.
+2. **It is far too weak to compete on its own.** ρ ≈ 0.10, against `pert_mean`'s ρ LFC of
+   0.59. Stage 2 alone will not approach the baseline, let alone SOTA. The covariance channel
+   has to enter as a *conditioning input* to a learned head (Stage 3), not as a standalone
+   predictor. The plan already assumed this; it is now measured rather than assumed.
+
+Note this control varies the **target gene within a context**, so it is not yet ablation A2,
+which swaps $\Sigma$ between *contexts*. A2 remains the kill criterion and is still pending.
+
+---
+
 ## 6. Ablations — the actual scientific content
 
 | # | Ablation | What it tests | Kill criterion |
@@ -381,7 +446,7 @@ as published numbers with an explicit protocol caveat.
 | A1 | $\Sigma_c \to \mathrm{diag}(\Sigma_c)$ | CIPHER's 11× test, replicated inside a neural model | — |
 | A2 | **$\Sigma_c$ swapped for another context's $\Sigma$** | Whether the gain is context-*specific* or just "covariance is nice" | **If A2 ≈ full model, the central hypothesis is dead** |
 | A3 | Flat vs hierarchical shrinkage | Whether lineage pooling helps | — |
-| A4 | Rank sweep $r \in \{8,32,64,128,256\}$ | Is the ~3-mode claim right? | — |
+| A4 | ~~Rank sweep~~ **done** | Is the ~3-mode claim right? | Answered: optimum is $r = 16$–$32$, not 256 |
 | A5 | Shot-noise correction on/off | Estimator robustness | — |
 | A6 | Linear-response feature on/off | Does the physics prior carry weight once the net exists? | — |
 | A7 | Consensus only (no neural correction) | How much the learned part actually adds | If ≈ full model, report as a negative result |
@@ -399,7 +464,7 @@ the neural module is built.
 |---|---|---|
 | 1–2 | ~~Track A: labels, gene axis, folds~~ **done** | ✅ `num_genes == 6642`; unseen-ctx test sets 867/978/884/983 match the paper's stated 867–983 range |
 | 1–2 | Track B: control cells → covariance inputs | Control cells land on the same 6,642-gene axis |
-| 3 | Covariance estimators + CIPHER reproduction | Reproduce the ~11× diagonal-ablation collapse on K562 |
+| 3 | ~~Covariance estimators + rank selection~~ **done** | ✅ $r=32$ by held-out likelihood; linear response beats a wrong column 2.3× |
 | 4 | Stages 1–2 + **ablation A2** | **Go/no-go: wrong-context $\Sigma$ must underperform correct $\Sigma$** |
 | 5–7 | ProgenitorCov-Net, training loop, `cell-eval2` integration | Beats consensus floor on ≥1 fold |
 | 8 | Full 4-fold LOCO + ablations A1, A3–A7 | Benchmark table complete |
