@@ -14,6 +14,7 @@ import pytest
 from progenitor_cov.covariance import (
 	LowRankCovariance,
 	fit_low_rank,
+	pool_covariances,
 	randomized_svd,
 	shrink_toward,
 )
@@ -260,3 +261,64 @@ class TestConstruction:
 	def test_rejects_shape_mismatch(self):
 		with pytest.raises(ValueError, match="shape mismatch"):
 			LowRankCovariance(np.zeros((4, 2)), np.ones(3), np.zeros(4), n_cells=10)
+
+
+class TestPooling:
+	def test_matches_the_weighted_average(self, low_rank_cells):
+		rng = np.random.default_rng(30)
+		a = fit_low_rank(low_rank_cells, rank=3)
+		b = fit_low_rank(low_rank_cells + rng.standard_normal(low_rank_cells.shape), rank=3)
+		got = pool_covariances([a, b], [1.0, 3.0]).to_dense()
+		np.testing.assert_allclose(got, 0.25 * a.to_dense() + 0.75 * b.to_dense(), atol=1e-10)
+
+	def test_uniform_weights_by_default(self, low_rank_cells):
+		rng = np.random.default_rng(31)
+		a = fit_low_rank(low_rank_cells, rank=2)
+		b = fit_low_rank(low_rank_cells + rng.standard_normal(low_rank_cells.shape), rank=2)
+		np.testing.assert_allclose(
+			pool_covariances([a, b]).to_dense(), 0.5 * (a.to_dense() + b.to_dense()), atol=1e-10
+		)
+
+	def test_single_estimate_is_the_identity(self, low_rank_cells):
+		a = fit_low_rank(low_rank_cells, rank=3)
+		np.testing.assert_allclose(pool_covariances([a]).to_dense(), a.to_dense(), atol=1e-10)
+
+	def test_weights_are_normalized(self, low_rank_cells):
+		a = fit_low_rank(low_rank_cells, rank=2)
+		np.testing.assert_allclose(
+			pool_covariances([a, a], [7.0, 7.0]).to_dense(), a.to_dense(), atol=1e-10
+		)
+
+	def test_stays_positive_definite(self, low_rank_cells):
+		rng = np.random.default_rng(32)
+		parts = [
+			fit_low_rank(low_rank_cells + s * rng.standard_normal(low_rank_cells.shape), rank=3)
+			for s in (0.0, 1.0, 2.0)
+		]
+		assert np.linalg.eigvalsh(pool_covariances(parts).to_dense()).min() > 0
+
+	def test_empty_raises(self):
+		with pytest.raises(ValueError, match="at least one"):
+			pool_covariances([])
+
+	def test_mismatched_weight_count_raises(self, low_rank_cells):
+		a = fit_low_rank(low_rank_cells, rank=2)
+		with pytest.raises(ValueError, match="weights for"):
+			pool_covariances([a, a], [1.0])
+
+	def test_negative_weight_raises(self, low_rank_cells):
+		a = fit_low_rank(low_rank_cells, rank=2)
+		with pytest.raises(ValueError, match="non-negative"):
+			pool_covariances([a, a], [1.0, -1.0])
+
+	def test_zero_weights_raise(self, low_rank_cells):
+		a = fit_low_rank(low_rank_cells, rank=2)
+		with pytest.raises(ValueError, match="positive value"):
+			pool_covariances([a, a], [0.0, 0.0])
+
+	def test_gene_axis_mismatch_raises(self, low_rank_cells):
+		rng = np.random.default_rng(33)
+		a = fit_low_rank(low_rank_cells, rank=2)
+		b = fit_low_rank(rng.standard_normal((60, 9)), rank=2)
+		with pytest.raises(ValueError, match="share a gene axis"):
+			pool_covariances([a, b])

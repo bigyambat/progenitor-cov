@@ -7,6 +7,7 @@ Usage::
 	python scripts/covariance.py fit --rank 128   # fit and cache each context
 	python scripts/covariance.py linear-response  # linear response + target-gene control
 	python scripts/covariance.py a2               # ablation A2: swap Sigma between contexts
+	python scripts/covariance.py a3               # ablation A3: hierarchical vs flat shrinkage
 
 Rank is selected on **held-out control cells**, never on training cells: reconstruction error
 on training data falls monotonically with rank and would always choose the largest.
@@ -21,10 +22,17 @@ from pathlib import Path
 
 import numpy as np
 
-from progenitor_cov.covariance import LowRankCovariance, fit_low_rank, load_controls
+from progenitor_cov.covariance import (
+	LowRankCovariance,
+	fit_low_rank,
+	load_controls,
+	pool_covariances,
+	shrink_toward,
+)
 from progenitor_cov.data.benchmark import Benchmark
 from progenitor_cov.data.controls import SOURCES
 from progenitor_cov.evaluate.metrics import rankdata, spearman
+from progenitor_cov.ontology import OntologyView
 
 logger = logging.getLogger("stage0")
 
@@ -249,6 +257,91 @@ def a2(args: argparse.Namespace) -> int:
 	return 0
 
 
+def a3(args: argparse.Namespace) -> int:
+	r"""Stage 1 + ablation A3: does shrinking toward a *lineage* parent beat shrinking flat?
+
+	Two shrinkage targets for each context ``c``, both built **without** ``c``:
+
+	*hierarchical* is the mean covariance of ``c``'s ontology siblings. With four contexts in
+	two lineages (hematopoietic: k562, jurkat; epithelial: rpe1, hepg2) each context has
+	exactly one sibling, so this reduces to the sibling's covariance. *flat* is the mean
+	covariance of all three other contexts, ignoring lineage entirely.
+
+	A3 asks whether the ontology earns its place. If flat pooling does just as well, the
+	lineage tree is decoration and should be dropped from the model rather than defended.
+	"""
+	bench = Benchmark(args.benchmark)
+	gene_index = {gene: i for i, gene in enumerate(bench.genes)}
+	rows_by_context = _rows_by_context(bench, gene_index)
+	contexts = [c for c in rows_by_context if (args.controls / f"{c}.npz").exists()]
+	available = OntologyView(frozenset(contexts))
+
+	covariances = {
+		c: fit_low_rank(_load(c, args.controls), rank=args.rank, context=c) for c in contexts
+	}
+	lambdas = np.round(np.arange(0.0, 1.0001, 0.1), 2)
+
+	print(f"mean Spearman vs shrinkage weight lambda (rank {args.rank})")
+	print("lambda = 1.0 is the context's own covariance; 0.0 is the parent alone.\n")
+
+	summary: dict[str, dict[str, float]] = {}
+	for context in contexts:
+		siblings = available.pool_members(context)
+		targets = {
+			"hierarchical": pool_covariances([covariances[s] for s in siblings]),
+			"flat": pool_covariances([covariances[c] for c in contexts if c != context]),
+		}
+		rows = rows_by_context[context]
+		truth_ranks, keeps, targets_idx = [], [], []
+		for row, target in rows:
+			truth = bench.delta_p[row]
+			keep = np.ones(truth.size, dtype=bool)
+			keep[target] = False
+			truth_ranks.append(rankdata(truth[keep]))
+			keeps.append(keep)
+			targets_idx.append(target)
+
+		print(f"{context}  (siblings: {', '.join(siblings)})")
+		record: dict[str, float] = {}
+		for name, parent in targets.items():
+			scores = []
+			for weight in lambdas:
+				blended = shrink_toward(covariances[context], parent, float(weight))
+				values = [
+					_pearson(tr, rankdata(_response(blended, t)[k]))
+					for tr, k, t in zip(truth_ranks, keeps, targets_idx, strict=True)
+				]
+				scores.append(float(np.nanmean(values)))
+			best = int(np.argmax(scores))
+			record[name] = scores[best]
+			record[f"{name}_lambda"] = float(lambdas[best])
+			# lambda = 1.0 is the unshrunk own covariance, identical under either target.
+			record["own"] = scores[-1]
+			print(f"  {name:<13} " + " ".join(f"{s:.4f}" for s in scores))
+			print(f"  {'':<13} best lambda {lambdas[best]:.1f} -> {scores[best]:.4f}")
+		summary[context] = record
+		print()
+
+	print(
+		f"{'context':10}{'own':>9}{'flat':>9}{'hier':>9}{'lam':>6}{'hier-own':>10}{'hier-flat':>11}"
+	)
+	print("-" * 64)
+	for context in contexts:
+		r = summary[context]
+		print(
+			f"{context:10}{r['own']:9.4f}{r['flat']:9.4f}{r['hierarchical']:9.4f}"
+			f"{r['hierarchical_lambda']:6.1f}{r['hierarchical'] - r['own']:+10.4f}"
+			f"{r['hierarchical'] - r['flat']:+11.4f}"
+		)
+	gain_own = np.mean([summary[c]["hierarchical"] - summary[c]["own"] for c in contexts])
+	gain_flat = np.mean([summary[c]["hierarchical"] - summary[c]["flat"] for c in contexts])
+	print(f"\nmean gain of hierarchical shrinkage over no shrinkage: {gain_own:+.4f}")
+	print(f"mean gain of hierarchical over flat pooling:           {gain_flat:+.4f}")
+	if abs(gain_flat) < 0.002:
+		print("\nA3: lineage structure adds nothing measurable over flat pooling here.")
+	return 0
+
+
 def _pearson(a: np.ndarray, b: np.ndarray) -> float:
 	a = a - a.mean()
 	b = b - b.mean()
@@ -300,11 +393,16 @@ def main() -> int:
 	a.add_argument("--controls", type=Path, default=Path("data/controls"))
 	a.add_argument("--benchmark", type=Path, default=Path("data/pie_preprocessed"))
 
+	t = sub.add_parser("a3", help="ablation A3: hierarchical vs flat shrinkage")
+	t.add_argument("--rank", type=int, default=32)
+	t.add_argument("--controls", type=Path, default=Path("data/controls"))
+	t.add_argument("--benchmark", type=Path, default=Path("data/pie_preprocessed"))
+
 	args = parser.parse_args()
 	logging.basicConfig(
 		level=logging.DEBUG if args.verbose else logging.WARNING, format="%(message)s"
 	)
-	commands = {"sweep": sweep, "fit": fit, "linear-response": linear_response, "a2": a2}
+	commands = {"sweep": sweep, "fit": fit, "linear-response": linear_response, "a2": a2, "a3": a3}
 	return commands[args.command](args)
 
 

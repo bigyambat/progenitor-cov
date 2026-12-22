@@ -465,6 +465,48 @@ Two honest caveats:
   possible form of the test — no model to absorb the difference. It must be re-run on the
   trained network before the paper claims it holds there too.
 
+### A3 — hierarchical vs flat shrinkage — **FAILED**, 2026-12-21
+
+Each context shrunk toward two targets built without it: its **ontology siblings**, and a
+**flat** mean of all three other contexts. λ swept 0 → 1, best λ reported.
+
+| Context | no shrinkage | flat | hierarchical | best λ | hier − own | hier − flat |
+|---|---|---|---|---|---|---|
+| hepg2 | 0.0918 | 0.0948 | **0.0969** | 0.5 | +0.0051 | +0.0021 |
+| jurkat | 0.0853 | **0.0856** | 0.0853 | 1.0 | +0.0000 | −0.0003 |
+| k562 | 0.0550 | **0.0681** | 0.0631 | 0.4 | +0.0081 | −0.0050 |
+| rpe1 | **0.1651** | 0.1651 | 0.1651 | 1.0 | +0.0000 | −0.0001 |
+
+**Mean gain of hierarchical over flat: −0.0008.** The cell ontology earns nothing. Flat
+pooling is as good or better in three of four contexts.
+
+Three things follow, and the first two are more useful than the headline:
+
+1. **Shrinkage works, but only where the estimate is weak.** hepg2 (λ\* = 0.5) and k562
+   (λ\* = 0.4) gain; jurkat and rpe1 select λ = 1.0 and decline to shrink at all. That is
+   textbook behaviour for a shrinkage estimator and a good sign the machinery is correct —
+   contexts with enough signal keep their own covariance.
+2. **It explains and largely repairs the k562 anomaly from A2.** k562's own ρ of 0.0550 rises
+   to 0.0681 under flat shrinkage, a 24% gain. But flat *beats* hierarchical for k562
+   (0.0681 vs 0.0631), meaning its hematopoietic sibling jurkat is **not** its most useful
+   partner — rpe1 is, exactly as the A2 table showed. The ontology actively mis-routes k562.
+3. **The test is underpowered by construction, and this must not be oversold as a refutation
+   of lineage structure in general.** Four contexts in two lineages gives each context exactly
+   *one* sibling, so "hierarchical" degenerates to "use the one other line in my lineage" and
+   "flat" to "average the other three". There is no depth for a tree to exploit. A3 is a fair
+   verdict on *this* ontology with *these* four cell lines, and nothing more.
+
+**Consequence for the project.** The ontology was the stated mechanism by which "lineage"
+entered — and the source of the name. On this data it is not carrying weight. The honest
+options are to drop the hierarchy in favour of a learned pooling weight over all available
+contexts (which flat shrinkage already approximates, and which A2 shows is worth doing at
+all), or to obtain contexts with real lineage depth. The latter needs the X-Atlas/Pisces iPSC
+differentiation data, which is unreleased — see R-data.
+
+A caveat on the numbers: λ is selected on the same responses it is scored on, which flatters
+every row equally. The *comparison* between flat and hierarchical is unaffected, since both
+get the same advantage, but the absolute gains are optimistic.
+
 **Methodological note, recorded because it nearly produced the opposite conclusion.** The
 first version of this test compared own against the *best* of the three other contexts, per
 row. The maximum of several noisy estimates is upward-biased, so that statistic reported a
@@ -481,7 +523,7 @@ a statistical artefact.
 |---|---|---|---|
 | A1 | $\Sigma_c \to \mathrm{diag}(\Sigma_c)$ | CIPHER's 11× test, replicated inside a neural model | — |
 | A2 | ~~$\Sigma_c$ swapped for another context's $\Sigma$~~ **passed (parameter-free)** | Whether the gain is context-*specific* or just "covariance is nice" | ✅ +0.0244, 95% CI [+0.0214, +0.0274]; re-run on the trained net |
-| A3 | Flat vs hierarchical shrinkage | Whether lineage pooling helps | — |
+| A3 | ~~Flat vs hierarchical shrinkage~~ **failed** | Whether lineage pooling helps | ❌ hierarchical − flat = −0.0008; ontology earns nothing on 4 lines |
 | A4 | ~~Rank sweep~~ **done** | Is the ~3-mode claim right? | Answered: optimum is $r = 16$–$32$, not 256 |
 | A5 | Shot-noise correction on/off | Estimator robustness | — |
 | A6 | Linear-response feature on/off | Does the physics prior carry weight once the net exists? | — |

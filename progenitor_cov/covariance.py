@@ -39,6 +39,7 @@ Everything is kept factored. The dense matrix is 176 MB in float32 and is never 
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -50,6 +51,7 @@ __all__ = [
 	"LowRankCovariance",
 	"fit_low_rank",
 	"load_controls",
+	"pool_covariances",
 	"randomized_svd",
 	"shrink_toward",
 ]
@@ -262,6 +264,52 @@ def fit_low_rank(
 		100.0 * explained.sum() / max(total_variance.sum(), 1e-12),
 	)
 	return LowRankCovariance(factors, diagonal, mean, n_cells, context)
+
+
+def pool_covariances(
+	estimates: Sequence[LowRankCovariance],
+	weights: Sequence[float] | None = None,
+	context: str = "pooled",
+) -> LowRankCovariance:
+	r"""Weighted average :math:`\sum_i w_i \Sigma_i`, used to build an ontology parent node.
+
+	Averaging the *estimates* rather than pooling the underlying cells is deliberate. Cells
+	from different contexts have different mean expression, so concatenating them would fold
+	those between-context mean differences into the covariance and manufacture correlation
+	structure that exists in no single cell line. Averaging second moments about each
+	context's own mean keeps the parent an average of *wiring*, not an artefact of mixing.
+
+	Weights default to uniform, and are normalized to sum to one.
+	"""
+	if not estimates:
+		raise ValueError("need at least one estimate to pool")
+	n_genes = estimates[0].n_genes
+	if any(e.n_genes != n_genes for e in estimates):
+		raise ValueError("all estimates must share a gene axis")
+
+	if weights is None:
+		weights = [1.0] * len(estimates)
+	if len(weights) != len(estimates):
+		raise ValueError(f"got {len(weights)} weights for {len(estimates)} estimates")
+	if any(w < 0 for w in weights):
+		raise ValueError("weights must be non-negative")
+	total = float(sum(weights))
+	if total <= 0:
+		raise ValueError("weights must sum to a positive value")
+	normalized = [w / total for w in weights]
+
+	factors = np.hstack(
+		[e.factors * np.sqrt(w) for e, w in zip(estimates, normalized, strict=True)]
+	)
+	diagonal = sum(w * e.diagonal for e, w in zip(estimates, normalized, strict=True))
+	mean = sum(w * e.mean for e, w in zip(estimates, normalized, strict=True))
+	return LowRankCovariance(
+		factors=factors,
+		diagonal=np.maximum(diagonal, MIN_VARIANCE),
+		mean=mean,
+		n_cells=sum(e.n_cells for e in estimates),
+		context=context,
+	)
 
 
 def shrink_toward(
