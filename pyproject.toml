@@ -1,0 +1,52 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "progenitor-cov"
+version = "0.1.0"
+description = "Hierarchically-shrunk, context-conditioned gene covariance for perturbation response prediction"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+
+dependencies = [
+    "numpy>=1.26",
+    "scipy>=1.11",
+    "pandas>=2.1",
+    "pyyaml>=6.0",
+    "tqdm>=4.66",
+]
+
+[project.optional-dependencies]
+# Reading raw Perturb-seq h5ads to extract control cells (Phase 1, Track B).
+cells = [
+    "anndata>=0.10",
+    "h5py>=3.10",
+    "scanpy>=1.10",
+]
+# Model training (Phase 3+).
+torch = [
+    "torch>=2.2",
+]
+dev = [
+    "ruff>=0.6",
+    "pytest>=8.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["progenitor_cov"]
+
+[tool.ruff]
+line-length = 100
+indent-width = 4
+target-version = "py311"
+
+[tool.ruff.format]
+indent-style = "tab"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

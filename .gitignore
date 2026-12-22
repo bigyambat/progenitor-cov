@@ -1,6 +1,9 @@
 # Data artifacts — never commit these
 data/
 cache/
+
+# Vendored reference source (cloned, not authored here)
+vendor/
 *.h5ad
 *.npz
 *.parquet

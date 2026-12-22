@@ -122,17 +122,39 @@ In the primary 4-context benchmark each parent has exactly two children, so leav
 leaves each held-out context with exactly one sibling. That is the weakest possible test of
 hierarchical shrinkage and is precisely why the 8-context extension matters.
 
-### 3.4 Preprocessing
+### 3.4 Preprocessing — two tracks
 
-Required artifacts, cached once to Drive and never recomputed:
+**Revised 2026-12-21.** PIE's source is public at [arcinstitute/pie](https://github.com/arcinstitute/pie),
+and it publishes both its preprocessed labels and its exact fold definitions on HuggingFace,
+pinned to commit hashes in `configs/experiment/replogle_wdataset.yaml`. We consume those directly
+rather than re-deriving them. This makes our numbers *directly* comparable to the published
+results instead of approximately comparable, and removes risk R3 entirely.
 
-- `labels/{context}.parquet` — per (perturbation, gene): DE call $y$, $\log_2$FC $\ell$, pseudobulk
-  delta $\Delta$, standard error. Derived from pseudobulk files, not single cells.
-- `controls/{context}.npz` — control single-cell matrix, log1p CP10k, genes restricted to the
-  harmonized 6,642-gene axis. This is the *only* single-cell data we keep.
+Re-deriving labels ourselves would mean bit-exactly reproducing CP10k + log1p normalization, a
+5-CPM-per-cell gene filter, and a Wilcoxon rank-sum test run through `gpudge` — which is
+**CUDA-only with no CPU fallback**. Any drift in any step silently moves every metric.
+
+**Track A — labels, gene axis, folds (done, 762 MB).**
+
+| Artifact | Source |
+|---|---|
+| Preprocessed labels | `arcinstitute/PIE_replogle_nadig_essential@d4b7b6b` |
+| Fold definitions | `arcinstitute/PIE_splits@396ab95` |
+
+Gives `lfc_true` (N,G), `delta_p` (N,G), `fdr` (N,G), `tested` (N,G), `ctrl_means` (C,G),
+plus the gene vocabulary and the train/val/test perturbation lists for all 3 regimes × 4 folds.
+
+**Track B — control cells (pending).** The upstream artifact stores only the control **mean**
+per context. Covariance needs the cells. This is the one thing we must derive ourselves, and it
+is exactly the gap the project exists to fill.
+
+- `controls/{context}.npz` — control single-cell matrix, CP10k + log1p, restricted to the
+  benchmark's 6,642-gene axis. The only single-cell data we keep.
 - `cov/{context}_r{r}.npz` — $W_c \in \mathbb{R}^{G \times r}$, $d_c \in \mathbb{R}^{G}$.
 
-Expected footprint: well under 10 GB total, versus ~55 GB of raw downloads.
+Note the corpus is the **essential-gene** screens (`K562_essential`, `rpe1`, plus Nadig's
+HepG2/Jurkat), not the 1.99M-cell K562 genome-wide screen — so Track B is ~3 GB of downloads,
+not 55 GB.
 
 ---
 
@@ -276,7 +298,8 @@ the neural module is built.
 
 | Week | Deliverable | Gate |
 |---|---|---|
-| 1–2 | Data acquisition, harmonization to the 6,642-gene axis, cached artifacts | Artifact shapes match PIE's reported 611,211 cells |
+| 1–2 | ~~Track A: labels, gene axis, folds~~ **done** | ✅ `num_genes == 6642`; unseen-ctx test sets 867/978/884/983 match the paper's stated 867–983 range |
+| 1–2 | Track B: control cells → covariance inputs | Control cells land on the same 6,642-gene axis |
 | 3 | Covariance estimators + CIPHER reproduction | Reproduce the ~11× diagonal-ablation collapse on K562 |
 | 4 | Stages 1–2 + **ablation A2** | **Go/no-go: wrong-context $\Sigma$ must underperform correct $\Sigma$** |
 | 5–7 | ProgenitorCov-Net, training loop, `cell-eval2` integration | Beats consensus floor on ≥1 fold |
@@ -318,7 +341,7 @@ large h5ad files once, extract control cells and pseudobulk immediately, delete 
 |---|---|---|
 | R1 | Too few control cells for stable $\Sigma$ at high $r$ | Rank sweep A4; hierarchical pooling; low-rank + diagonal form. Falsified by A2. |
 | R2 | 4 contexts is a trivial ontology — shrinkage has nothing to borrow | §7.2 extension to 8 contexts |
-| R3 | Cannot reproduce PIE's exact folds (Appendix B.3; code availability unconfirmed) | Re-run our own baselines in-protocol; cite PIE's numbers with a caveat; publish our split definitions |
+| R3 | ~~Cannot reproduce PIE's exact folds~~ **closed 2026-12-21** | PIE's code and pinned split/label artifacts are public; we consume them directly and verified the test-set sizes against the paper |
 | R4 | Covariance signal is confounded with batch/depth | Regress out gemgroup/batch before covariance; A2 is the clean control |
 | R5 | Colab session limits / preemption | Checkpoint every N steps to Drive; keep per-run wall time under 30 min |
 | R6 | Scooped — the field is moving monthly (PIE Oct, State Aug, VCC Nov) | Covariance conditioning is unclaimed as of Dec 2026; move fast, preprint early. Re-check the literature at week 6. |
