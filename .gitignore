@@ -1,9 +1,12 @@
-# Data artifacts — never commit these
-data/
-cache/
+# Data artifacts — never commit these.
+# Leading slash matters: a bare `data/` matches a directory named `data` at ANY depth, which
+# silently excluded the source package `progenitor_cov/data/` from the first commit.
+/data/
+/cache/
+/results/
 
 # Vendored reference source (cloned, not authored here)
-vendor/
+/vendor/
 *.h5ad
 *.npz
 *.parquet

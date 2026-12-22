@@ -144,17 +144,59 @@ Re-deriving labels ourselves would mean bit-exactly reproducing CP10k + log1p no
 Gives `lfc_true` (N,G), `delta_p` (N,G), `fdr` (N,G), `tested` (N,G), `ctrl_means` (C,G),
 plus the gene vocabulary and the train/val/test perturbation lists for all 3 regimes × 4 folds.
 
-**Track B — control cells (pending).** The upstream artifact stores only the control **mean**
-per context. Covariance needs the cells. This is the one thing we must derive ourselves, and it
-is exactly the gap the project exists to fill.
+**Track B — control cells.** The upstream artifact stores only the control **mean** per
+context. Covariance needs the cells. This is the one thing we derive ourselves, and it is
+exactly the gap the project exists to fill.
 
-- `controls/{context}.npz` — control single-cell matrix, CP10k + log1p, restricted to the
-  benchmark's 6,642-gene axis. The only single-cell data we keep.
+- `controls/{context}.npz` — control single-cell matrix, CP10k + log1p, on the benchmark's
+  6,642-gene axis. The only single-cell data we keep (~40 MB/context).
 - `cov/{context}_r{r}.npz` — $W_c \in \mathbb{R}^{G \times r}$, $d_c \in \mathbb{R}^{G}$.
 
-Note the corpus is the **essential-gene** screens (`K562_essential`, `rpe1`, plus Nadig's
-HepG2/Jurkat), not the 1.99M-cell K562 genome-wide screen — so Track B is ~3 GB of downloads,
-not 55 GB.
+**Done 2026-12-21.** All four contexts extracted and verified:
+
+| Context | Source | Raw | Control cells | Genes found | Agreement with `ctrl_means` |
+|---|---|---|---|---|---|
+| k562 | scPerturb Zenodo `ReplogleWeissman2022_K562_essential.h5ad` | 1.5 GB | 10,691 / 310,385 | 6,640 / 6,642 | r = 1.00000000, max \|Δ\| 8.9e−05 |
+| rpe1 | scPerturb Zenodo `ReplogleWeissman2022_rpe1.h5ad` | 1.2 GB | 11,485 / 247,914 | 6,640 / 6,642 | r = 1.00000000, max \|Δ\| 5.1e−05 |
+| hepg2 | GEO `GSE264667_hepg2_raw_singlecell_01.h5ad` | 5.6 GB | 4,976 / 145,473 | 6,642 / 6,642 | r = 1.00000000, max \|Δ\| 2.4e−07 |
+| jurkat | GEO `GSE264667_jurkat_raw_singlecell_01.h5ad` | 9.4 GB | 12,013 / 262,956 | 6,642 / 6,642 | r = 1.00000000, max \|Δ\| 2.4e−07 |
+
+**17 GB of downloads, not the ~3 GB first estimated** — the Nadig screens are raw single-cell.
+They reduce to 144 MB of cached controls.
+
+**39,165 control cells over 6,642 genes, and no context has more cells than genes.** HepG2 is
+the binding constraint at 4,976 cells: its empirical covariance has rank ≤ 4,975 out of 6,642,
+so $\hat\Sigma_c$ is singular in *every* context. This is not a setback — it is the
+quantitative case for the method. An unregularized per-context covariance is not even defined
+here, which is why Stage 0 is low-rank-plus-diagonal and Stage 1 shrinks toward an ontology
+parent. It also sets the scale for $r$: with ~5k cells, $r = 256$ is already generous.
+
+Three findings from implementing this, all recorded because they cost real time:
+
+1. **Range-reading control cells does not work.** It looks like an obvious win (controls are
+   ~5% of each screen, every host serves range requests, `X` is dense float32). But these
+   files are gzip-chunked at **(969, 69)** — a chunk spans 969 cells but only 69 genes — so
+   reading one cell across ~8.7k genes touches ~127 chunks and decompresses ~34 MB. Scattered
+   control cells cost more than the whole file. The fix is one chunk-aligned sequential pass:
+   RPE1 went from >15 min (killed) to **23 s**.
+2. **Normalization is subset-then-normalize, not normalize-then-subset.** Each cell's CP10k
+   total is summed over the 6,642 benchmark genes only. Getting this backwards leaves a
+   near-constant −0.128 log-space offset (Pearson 0.99984); the correct order reproduces
+   PIE's `ctrl_means` at **Pearson 1.00000000, max |Δ| 5.1e−05**.
+3. **Gene symbols are not unique, and the benchmark axis encodes the duplicates.** HepG2 has
+   two rows named `HSPA14`; PIE's axis carries `HSPA14` *and* `HSPA14-1`, i.e.
+   `anndata.var_names_make_unique()`. A plain `{symbol: index}` map keeps the last duplicate
+   and never matches the suffixed name, so one gene silently takes the wrong column and
+   another goes to zero. Two genes in 6,642 — enough to move max |Δ| to 0.086, and invisible
+   without a reference to check against.
+
+The through-line: all three were *silent* corruptions that left a plausible-looking matrix.
+The Pearson-vs-`ctrl_means` gate caught every one. It stays in the pipeline as a hard
+precondition — `scripts/phase1.py` refuses to persist an extraction that fails it.
+
+**Track B gate:** an extraction is only persisted if its control-cell mean reproduces PIE's
+published `ctrl_means` for that context. This checks cell selection, normalization and gene
+mapping simultaneously — all three must be right for the means to line up.
 
 ---
 

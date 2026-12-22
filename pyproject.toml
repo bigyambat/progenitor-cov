@@ -20,10 +20,16 @@ dependencies = [
 
 [project.optional-dependencies]
 # Reading raw Perturb-seq h5ads to extract control cells (Phase 1, Track B).
+# h5py alone does the real work: we read the downloaded screen directly, with no anndata or
+# scanpy in the loop. fsspec + aiohttp back the optional remote-open path in
+# `data/controls.py`, which is kept for convenience but is NOT the fast route -- these files
+# are chunked such that scattered row access decompresses far more than the whole file. See
+# the `controls` module docstring.
 cells = [
-    "anndata>=0.10",
     "h5py>=3.10",
-    "scanpy>=1.10",
+    "fsspec>=2024.6",
+    "aiohttp>=3.9",
+    "requests>=2.31",
 ]
 # Model training (Phase 3+).
 torch = [
