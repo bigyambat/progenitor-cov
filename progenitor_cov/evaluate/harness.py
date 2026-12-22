@@ -17,7 +17,7 @@ import numpy as np
 from progenitor_cov.data.benchmark import Benchmark, Fold
 from progenitor_cov.evaluate.metrics import (
 	average_precision_rows,
-	effect_magnitude_spearman,
+	de_count_spearman,
 	spearman_rows,
 	summarize,
 )
@@ -36,12 +36,14 @@ class FoldResult:
 	auprc: float
 	spearman_lfc: float
 	spearman_effect: float
-	effect_magnitude: float
+	de_count_rho: float
 	de_rate: float
 	extra: dict[str, float] = field(default_factory=dict)
 
 
-def evaluate_fold(model: object, bench: Benchmark, fold: Fold, name: str) -> FoldResult:
+def evaluate_fold(
+	model: object, bench: Benchmark, fold: Fold, name: str, de_threshold: float = 0.5
+) -> FoldResult:
 	"""Fit ``model`` on ``fold.train`` and score it on ``fold.test``."""
 	model.fit(bench, fold.train)
 	prediction = model.predict(bench, fold.test)
@@ -54,7 +56,9 @@ def evaluate_fold(model: object, bench: Benchmark, fold: Fold, name: str) -> Fol
 	# LFC is only meaningful where the gene actually responded; elsewhere it is noise about 0.
 	lfc = spearman_rows(truth_lfc, prediction.lfc, mask=truth_de)
 	effect = spearman_rows(truth_dp, prediction.delta_p)
-	magnitude = effect_magnitude_spearman(truth_dp, prediction.delta_p)
+	# DESpearmanSignificant needs a thresholded call. de_score is the fraction of training
+	# rows in which the gene was DE, so 0.5 means "DE in most contexts where we saw it".
+	magnitude = de_count_spearman(truth_de, prediction.de_score >= de_threshold)
 
 	extra = {}
 	fallback = getattr(model, "n_fallback_", None)
@@ -69,7 +73,7 @@ def evaluate_fold(model: object, bench: Benchmark, fold: Fold, name: str) -> Fol
 		auprc=summarize(auprc)["mean"],
 		spearman_lfc=summarize(lfc)["mean"],
 		spearman_effect=summarize(effect)["mean"],
-		effect_magnitude=magnitude,
+		de_count_rho=magnitude,
 		de_rate=float(truth_de.mean()),
 		extra=extra,
 	)
@@ -110,7 +114,7 @@ def mean_over_folds(results: list[FoldResult]) -> dict[str, dict[str, float]]:
 			"auprc": float(np.mean([r.auprc for r in rows])),
 			"spearman_lfc": float(np.mean([r.spearman_lfc for r in rows])),
 			"spearman_effect": float(np.mean([r.spearman_effect for r in rows])),
-			"effect_magnitude": float(np.mean([r.effect_magnitude for r in rows])),
+			"de_count_rho": float(np.mean([r.de_count_rho for r in rows])),
 			"de_rate": float(np.mean([r.de_rate for r in rows])),
 			"n_test": int(sum(r.n_test for r in rows)),
 		}

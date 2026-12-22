@@ -20,7 +20,7 @@ import numpy as np
 __all__ = [
 	"average_precision",
 	"average_precision_rows",
-	"effect_magnitude_spearman",
+	"de_count_spearman",
 	"rankdata",
 	"spearman",
 	"spearman_rows",
@@ -122,24 +122,27 @@ def spearman_rows(x: np.ndarray, y: np.ndarray, mask: np.ndarray | None = None) 
 	return out
 
 
-def effect_magnitude_spearman(truth: np.ndarray, pred: np.ndarray) -> float:
-	"""Spearman **across rows** of overall effect magnitude: can you rank perturbations by strength?
+def de_count_spearman(truth_de: np.ndarray, pred_de: np.ndarray) -> float:
+	"""Spearman **across rows** of the number of significant DE genes.
 
-	This is a different question from the row-wise metrics above, and it is reported separately
-	rather than in place of them. The reason it exists: PIE's published "Spearman effect size"
-	is ~0.74 for *every* model, including the prior best -- a spread far too narrow for a
-	per-row, per-gene correlation, where our baselines score ~0.22. Scoring the L2 magnitude of
-	each row's effect and correlating across rows reproduces the right order of magnitude
-	(~0.68 for a perturbation-mean baseline), which suggests this is the published quantity.
+	This is ``DESpearmanSignificant`` from ``cell-eval`` ("Compute Spearman correlation on
+	number of significant DE genes"): count the significant genes per perturbation in the real
+	and predicted calls, then correlate those counts across perturbations. It asks whether a
+	model knows *how disruptive* each perturbation is -- not which genes it hits.
 
-	That identification is **inferred from the numbers, not read off a definition**, so treat
-	this metric as a best-effort reconstruction of the published column until it can be
-	confirmed against ``cell-eval2``. The row-wise metrics are the ones to trust for
-	model comparison within this project: they are the ones that ask whether a prediction is
-	right about *which genes* respond.
+	That is a much easier question than gene identity, which is why the published column sits
+	near 0.74 for every model including the prior best, while per-row per-gene correlations
+	sit near 0.22. Reporting it alongside AUPRC without this distinction would make a model
+	look far more context-aware than it is.
+
+	Unlike the other metrics here, this one needs a *thresholded* call rather than a ranking,
+	so the caller must binarize predictions and own that choice.
 	"""
-	_check_shapes(truth, pred)
-	return spearman(np.linalg.norm(truth, axis=1), np.linalg.norm(pred, axis=1))
+	_check_shapes(truth_de, pred_de)
+	return spearman(
+		truth_de.astype(bool).sum(axis=1).astype(np.float64),
+		pred_de.astype(bool).sum(axis=1).astype(np.float64),
+	)
 
 
 def _check_shapes(a: np.ndarray, b: np.ndarray) -> None:

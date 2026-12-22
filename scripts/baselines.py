@@ -44,12 +44,12 @@ PUBLISHED = {
 
 def _print_table(regime: str, aggregate: dict[str, dict[str, float]]) -> None:
 	print(f"\n=== {regime} ===")
-	print(f"{'model':<26}{'AUPRC':>9}{'rho_LFC':>10}{'rho_eff':>10}{'rho_mag':>10}{'DE rate':>10}")
+	print(f"{'model':<26}{'AUPRC':>9}{'rho_LFC':>10}{'rho_eff':>10}{'rho_nsig':>10}{'DE rate':>10}")
 	print("-" * 75)
 	for name, row in aggregate.items():
 		print(
 			f"{name:<26}{row['auprc']:9.4f}{row['spearman_lfc']:10.4f}"
-			f"{row['spearman_effect']:10.4f}{row['effect_magnitude']:10.4f}"
+			f"{row['spearman_effect']:10.4f}{row['de_count_rho']:10.4f}"
 			f"{row['de_rate']:10.4f}"
 		)
 	published = PUBLISHED.get(regime)
@@ -62,8 +62,7 @@ def _print_table(regime: str, aggregate: dict[str, dict[str, float]]) -> None:
 			print(f"{name + ' *':<26}{auprc}{lfc}{'-':>10}{eff}")
 		print("\n* published by PIE, same splits and preprocessing, but not re-run here.")
 		print(
-			"  The published effect-size column is aligned with rho_mag, not rho_eff; see "
-			"effect_magnitude_spearman()."
+			"  The published effect-size column is DESpearmanSignificant = rho_nsig, not rho_eff."
 		)
 
 

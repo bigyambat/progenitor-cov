@@ -14,6 +14,7 @@ import pytest
 from progenitor_cov.evaluate.metrics import (
 	average_precision,
 	average_precision_rows,
+	de_count_spearman,
 	rankdata,
 	spearman,
 	spearman_rows,
@@ -132,6 +133,38 @@ class TestSpearman:
 		x = np.array([[1.0, 2.0, 3.0]])
 		mask = np.array([[True, False, False]])
 		assert np.isnan(spearman_rows(x, x.copy(), mask=mask)[0])
+
+
+class TestDECountSpearman:
+	"""``DESpearmanSignificant``: rank perturbations by how many genes they move."""
+
+	def test_perfect_count_ordering(self):
+		truth = np.array([[1, 0, 0, 0], [1, 1, 0, 0], [1, 1, 1, 0]], dtype=bool)
+		pred = np.array([[1, 0, 0, 0], [1, 1, 0, 0], [1, 1, 1, 1]], dtype=bool)
+		assert de_count_spearman(truth, pred) == pytest.approx(1.0)
+
+	def test_ignores_which_genes_are_hit(self):
+		"""Only counts matter: a prediction can be wrong about every gene and still score 1."""
+		truth = np.array([[1, 1, 0, 0], [1, 0, 0, 0]], dtype=bool)
+		pred = np.array([[0, 0, 1, 1], [0, 0, 0, 1]], dtype=bool)
+		assert de_count_spearman(truth, pred) == pytest.approx(1.0)
+
+	def test_constant_prediction_is_nan(self):
+		truth = np.array([[1, 0, 0], [1, 1, 0], [1, 1, 1]], dtype=bool)
+		pred = np.ones((3, 3), dtype=bool)
+		assert np.isnan(de_count_spearman(truth, pred))
+
+	def test_matches_scipy_on_counts(self):
+		rng = np.random.default_rng(11)
+		truth = rng.random((40, 60)) < 0.2
+		pred = rng.random((40, 60)) < 0.25
+		expected = scipy_stats.spearmanr(truth.sum(1), pred.sum(1)).statistic
+		assert de_count_spearman(truth, pred) == pytest.approx(expected)
+
+	def test_anticorrelated_counts(self):
+		truth = np.array([[1, 1, 1], [1, 1, 0], [1, 0, 0]], dtype=bool)
+		pred = np.array([[1, 0, 0], [1, 1, 0], [1, 1, 1]], dtype=bool)
+		assert de_count_spearman(truth, pred) == pytest.approx(-1.0)
 
 
 class TestSummarize:

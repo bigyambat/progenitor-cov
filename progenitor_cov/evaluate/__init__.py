@@ -16,6 +16,7 @@ from progenitor_cov.evaluate.harness import (
 from progenitor_cov.evaluate.metrics import (
 	average_precision,
 	average_precision_rows,
+	de_count_spearman,
 	spearman,
 	spearman_rows,
 	summarize,
@@ -33,6 +34,7 @@ __all__ = [
 	"mean_over_folds",
 	"average_precision",
 	"average_precision_rows",
+	"de_count_spearman",
 	"spearman",
 	"spearman_rows",
 	"summarize",
