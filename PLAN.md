@@ -715,6 +715,63 @@ Rank-32 covariance on a few thousand cells is where §5.4's shrinkage result bec
 A3 failed on four well-estimated contexts, but shrinkage is precisely what rescues *weak*
 estimates (hepg2 λ\*=0.5, k562 λ\*=0.4), so it should be re-tested here rather than assumed dead.
 
+### Dominant-guide assignment does not work here, and two shortcuts are dead ends
+
+The 10X files are **raw droplet matrices**: 1,948,274 barcodes × 61,541 features for D0_Lib1,
+with `var/gene_name` in the legacy categorical layout (39,624 categories for 61,541 ids, so
+duplicate symbols exist and `_make_unique` applies here too). Barcodes match the amplicon
+library **as-is** — 327,365 of 408,277 amplicon barcodes are present, and log transcriptome
+UMI correlates with log guide UMI at **+0.878**, so the two assays are correctly paired (no
+reverse-complement convention issue).
+
+But in genuine cells (≥1000 transcriptome UMI, n=67,330):
+
+| statistic | median | q75 |
+|---|---|---|
+| total guide UMI | 100 | 144 |
+| **top guide's share** | **0.053** | 0.069 |
+| guides with ≥2 UMI | 26 | 40 |
+
+The top guide holds ~5% of a cell's guide counts, spread over ~26 guides. Uniform background
+across 91 guides would be 1.1%, so there is real ~5× enrichment, but nothing resembling a
+clean dominant guide. A `top/total ≥ 0.5` rule keeps 176 of 67,330 cells. **Dominance-based
+assignment is unusable on this corpus**; the amplicon library has heavy ambient/index-hopping
+background.
+
+Two shortcuts were checked and both fail:
+
+- **The 10X files do not contain the guide features.** `NTC_5404` and friends are absent from
+  `var/gene_name` (the only "NTC" hit is the gene *KNTC1*). The amplicon file is the sole
+  guide source.
+- **The published DE table is unusable.** `GSE250378_ASDCROP_Differential_Expression.tsv.gz`
+  is `baseMean, log2FoldChange, lfcSE, stat, pvalue, padj, gene, knockdown` — with **no
+  timepoint column**, so it is pooled over D0/D2/D4 and cannot answer a context-specificity
+  question. It is also **truncated at source**: the file is served complete at its advertised
+  20,873,216 bytes but the gzip stream ends early, yielding 401,389 rows covering only 24 of
+  the 87 knockdowns.
+
+### A background-aware caller is feasible
+
+Testing the top guide against a per-cell uniform background (expected = total/91) on the same
+67,330 cells:
+
+| criterion | cells assigned | % |
+|---|---|---|
+| top/second ≥ 2 | 7,197 | 10.7% |
+| top/second ≥ 3 | 3,075 | 4.6% |
+| Poisson *p* < 1e−3 | 21,837 | 32.4% |
+| Poisson *p* < 1e−6 | 5,458 | 8.1% |
+
+Against an expectation of ~10,000 cells per library (86,600 / 9), the stricter criteria land
+within a factor of two. **Guide assignment is feasible with a background model**, which is
+what the next step must implement — not a dominance threshold.
+
+With 4 NTC guides of 91 (~4.4%), this implies only ~250–320 non-targeting cells per library.
+Two options for $\Sigma$, and the choice should be *measured* rather than assumed: estimate
+from NTC cells only (clean but noisy), or from all real cells at a timepoint (far better
+conditioned, slightly contaminated by perturbation-induced variance). Compare the two by
+subspace overlap before committing.
+
 ### Next steps for this corpus
 
 1. Extract the nine 10X files, take the cell-containing barcodes as the cell set.
