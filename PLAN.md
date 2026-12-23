@@ -836,6 +836,76 @@ X-Atlas/Pisces iPSC Multi-Diff (10 types) — which remains unreleased (§5.4).
 
 ---
 
+## 5.7 DepMap 16-line panel — the context-diversity screen, 2026-12-21
+
+After GSE250378 failed (§5.6), the search was for a corpus with genuinely distinct **cell
+types** rather than timepoints. The DepMap Perturb-seq pilot is the best public fit: 16
+Cas9 cancer lines across **11 lineages**, an identical 100-gene CRISPR library in every line
+(200 guides, 10 olfactory-receptor negative controls), already cell-filtered with per-line
+CRISPR and GEX matrices. 3.17 GB, figshare `10.6084/m9.figshare.33273600`.
+
+### A cheap screening test, which should have existed before GSE250378
+
+`scripts/depmap_screen.py` measures, on **control cells only**:
+
+	separation = (within-context split-half overlap) − (between-context overlap)
+
+on rank-32 factor spans. No perturbation responses, no DE calls — it costs minutes, and it is
+the number that decides whether a corpus can support the thesis at all. Running it first would
+have saved the entire GSE250378 excursion.
+
+### Separation is strongly sample-size dependent — compare at matched floors
+
+This is the methodological point that makes the comparison meaningful. Re-measuring Replogle
+at reduced cell counts:
+
+| cells per context | floor | between | separation |
+|---|---|---|---|
+| 500 | 0.537 | 0.529 | +0.008 |
+| 1,000 | 0.690 | 0.623 | +0.067 |
+| 1,500 | 0.767 | 0.684 | +0.082 |
+| **2,500** | **0.844** | 0.742 | **+0.102** |
+| 5,000 | 0.916 | 0.805 | +0.111 |
+| all (~11k) | 0.954 | 0.837 | +0.117 |
+
+Separation shrinks toward zero as estimates get noisier, so **any cross-corpus comparison must
+be made at a matched floor**. Quoting a raw separation without its floor is meaningless.
+
+### Result: DepMap is *not* more context-diverse than Replogle
+
+14 of 16 lines yielded ≥200 control cells (450–2,544 each; KYSE450 and UMRC3 gave none).
+
+| corpus | contexts | floor | between | separation |
+|---|---|---|---|---|
+| Replogle, matched *n*=2,500 | 4 | 0.844 | 0.742 | **+0.102** |
+| **DepMap** | **14** | **0.844** | 0.753 | **+0.091** |
+| GSE250378 timepoints | 3 | 0.934 | 0.858 | +0.076 |
+
+The floors coincide at 0.844, making this an unusually clean comparison: **14 cancer lines
+spanning 11 lineages separate slightly *less* than 4 immortalized lines.** HepG2, Jurkat,
+K562 and RPE1 — liver, T-cell, erythroleukemia, retinal epithelium — are about as
+context-diverse as public perturbation data gets.
+
+### Lineage structure is weak here too
+
+Within-lineage vs between-lineage overlap, the direct test of whether an ontology carries
+signal: 0.764 (n=3 pairs: Kidney 0.778, Bowel 0.768, Cervix 0.746) vs 0.752 (n=88).
+**Lineage signal = +0.011**, badly underpowered but consistent with A3's failure on Replogle.
+
+### Conclusion: the 17.5% is not a data-availability artifact
+
+Two independent corpora were tested as potential rescues and neither is more context-diverse
+than the data already in hand. The small context-specific share measured in §5.5 should
+therefore be treated as **a property of mammalian expression covariance, not of our sample**.
+That is a stronger and more defensible claim than the original thesis, because it is now
+supported by three corpora rather than asserted from one.
+
+DepMap remains worth using, but for **statistical power rather than diversity**: 14 contexts
+give 91 context pairs against Replogle's 6, which would tighten the A2 share confidence
+interval substantially and give LOCO far more folds.
+
+---
+
 ## 6. Ablations — the actual scientific content
 
 | # | Ablation | What it tests | Kill criterion |
