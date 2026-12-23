@@ -772,6 +772,58 @@ from NTC cells only (clean but noisy), or from all real cells at a timepoint (fa
 conditioned, slightly contaminated by perturbation-induced variance). Compare the two by
 subspace overlap before committing.
 
+### Pipeline built and run — the ambient-profile caller works
+
+Implemented in `progenitor_cov/data/neuro.py`. Across all nine libraries at
+(−log₁₀p ≥ 3, margin ≥ 2):
+
+| timepoint | assigned cells | non-targeting | NTC share |
+|---|---|---|---|
+| D0 | 35,447 | 2,184 | 6.2% |
+| D2 | 31,978 | 2,034 | 6.4% |
+| D4 | 34,697 | 2,301 | 6.6% |
+| **total** | **102,122** | 6,519 | — |
+
+102,122 against the published 86,600 — within 18% for an independent reimplementation. Two
+independent checks that the caller is sane: the NTC share is stable at 6.2–6.6% against a true
+4.4% (4 of 91 guides) *without the method being told which guides are controls*, and all 91
+guides are represented. 6,421 of the 6,642 PIE-axis genes carry signal in this corpus.
+
+### Both Σ questions, measured
+
+Subspace overlap = mean cosine of the top-8 principal angles between rank-32 factor spans.
+(First attempt returned exactly 1.000 everywhere — `factors.T` is 32×6,642, so QR
+orthonormalized the wrong dimension and produced a 32×32 orthogonal matrix whose singular
+values are 1 by construction. A metric that returns a perfect score is a bug report.)
+
+**NTC-only vs all-cells:** 0.968 / 0.956 / 0.967 at D0 / D2 / D4 (0.940 / 0.920 / 0.943 when
+subsampled to equal *n*). Perturbation-induced variance barely moves the subspace, so **all
+real cells are a sound, far better-conditioned substitute for control-only Σ** on this corpus.
+
+### ❌ The decisive comparison fails: differentiation states are *less* distinct than cell lines
+
+Using separation = (within-context split-half floor) − (between-context overlap), which
+normalizes for the fact that the two corpora have different noise floors:
+
+| corpus | between | floor | **separation** |
+|---|---|---|---|
+| Replogle cell lines | 0.837 | 0.954 | **+0.116** |
+| GSE250378 D0/D2/D4 | 0.858 | 0.934 | **+0.076** |
+
+Per-pair, the cell lines separate at 0.818–0.869; the timepoints at 0.823–0.898.
+
+**This is the opposite of the premise.** Four immortalized lines — liver, T-cell,
+erythroleukemia, retinal epithelium — are far more distinct in covariance structure than three
+points in a *four-day* window of one differentiation trajectory. GSE250378 therefore supplies
+**less** context diversity than the corpus we already had, and the 17.5% context-specific share
+should be expected to *shrink* here, not grow.
+
+The strategic error is now visible: "lineage depth" was conflated with "context diversity". A
+differentiation time course is a fine test of whether Σ *tracks* a trajectory, but it is a weak
+test of context-specificity, because adjacent timepoints are nearly the same context. The
+experiment that would actually test the premise needs genuinely distinct **cell types** —
+X-Atlas/Pisces iPSC Multi-Diff (10 types) — which remains unreleased (§5.4).
+
 ### Next steps for this corpus
 
 1. Extract the nine 10X files, take the cell-containing barcodes as the cell set.
