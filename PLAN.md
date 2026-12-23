@@ -904,6 +904,42 @@ DepMap remains worth using, but for **statistical power rather than diversity**:
 give 91 context pairs against Replogle's 6, which would tighten the A2 share confidence
 interval substantially and give LOCO far more folds.
 
+### A2 on 14 contexts — a null result, and the power argument does not survive it
+
+`progenitor_cov/data/depmap.py` + `scripts/depmap_a2.py` build pseudobulk responses (14 lines,
+85–90 targets each, 1,064 measured responses) and repeat the §5.5 protocol: LOCO, consensus
+plus one scalar on the standardized linear-response channel, weight fitted against a
+leave-one-out consensus, wrong-context comparator always the *mean* of others.
+
+| metric | consensus | own Σ | wrong Σ | own − wrong |
+|---|---|---|---|---|
+| Spearman LFC (top 100 genes) | 0.4027 | 0.4026 | 0.4027 | −0.0001 [−0.0004, +0.0002] |
+| Ranking (AUPRC analogue) | 0.1284 | 0.1284 | 0.1283 | +0.0001 [+0.0000, +0.0002] |
+
+**The covariance channel adds nothing measurable on this corpus** (gain ±0.0001). The share is
+undefined — the 112% the script prints for the ranking metric is a ratio over a numerically
+zero denominator and must not be quoted.
+
+This is a null result, not a refutation of §5.5, and the likely reason is noise rather than
+biology. Every input is an order of magnitude thinner than Replogle's: Σ comes from 450–4,000
+control cells (rank-32 explains only 13.5–46% of variance, versus well-conditioned estimates
+on 10–12K cells), responses are crude pseudobulk differences over 10–100 cells per target with
+no DE modelling, and there are ~90 targets rather than thousands. **More contexts bought less
+power, not more** — the product of 14 noisy estimates is weaker than 4 good ones.
+
+Two honest caveats on this specific test:
+
+1. The responses here are our own pseudobulk, not the paper's SCEPTRE output. The rigorous
+   version would use `processed.zip`'s SCEPTRE results, which were not downloaded.
+2. Because this corpus has no DE calls, the AUPRC analogue is defined by thresholding true
+   |LFC|, which is not the same object as cell-eval's `DESpearmanLFC` over genes significant
+   in real data. The Replogle numbers remain the ones measured against the published metric.
+
+**Conclusion.** DepMap is not a usable validation corpus for the A2 share at this depth. The
+17.5% from §5.5 stands as the project's measurement, and the §5.7 screen stands as evidence
+that no better *public* corpus exists — but it has not been independently replicated, and the
+write-up must say so.
+
 ---
 
 ## 6. Ablations — the actual scientific content
