@@ -671,6 +671,62 @@ co-expression would improve the headline and weaken the thesis.
 
 ---
 
+## 5.6 GSE250378 — acquired and inspected, 2026-12-21
+
+`GSE250378_RAW.tar` (7.48 GB) downloaded from GEO and verified. Contents are exactly 18
+files — 3 timepoints × 3 libraries × 2 assays:
+
+| timepoint | libraries | 10X transcriptome | guide amplicon (`pcr`) |
+|---|---|---|---|
+| D0 | Lib1–3 | GSM7978114–116 | GSM7978117–119 |
+| D2 | Lib1–3 | GSM7978120–122 | GSM7978123–125 |
+| D4 | Lib1–3 | GSM7978126–128 | GSM7978129–131 |
+
+The guide library has **91 features: 87 ASD target genes plus 4 non-targeting controls**
+(`NTC_5404`, `NTC_3083`, `NTC_5406`, `NTC_5408`). Non-targeting cells therefore exist at every
+timepoint, which is the precondition for estimating $\Sigma_{D0}, \Sigma_{D2}, \Sigma_{D4}$
+— three genuine differentiation states rather than four immortalized lines.
+
+### The guide files carry no perturbation assignment
+
+Each `pcr` file is a raw CSR count matrix of ~400K barcodes × 91 guides with `obs` containing
+only `barcode`. Guide assignment is ours to make, and it is not a detail — the called cell
+count spans two orders of magnitude across plausible thresholds:
+
+| min UMI | ≥0% dominant | ≥30% | ≥50% | ≥80% |
+|---|---|---|---|---|
+| 1 | 3,411,988 | 2,811,261 | 2,510,399 | 1,998,137 |
+| 2 | 1,438,628 | 837,901 | 537,039 | 24,777 |
+| 3 | 977,717 | 376,990 | 76,128 | 7,022 |
+| 5 | 589,143 | 109,318 | **27,589** | 3,822 |
+| 10 | 344,042 | 43,670 | 8,172 | 493 |
+
+The published count is **86,600**. No threshold on the guide library alone reproduces it, and
+3.4M "cells" from ~1.2M barcodes shows the amplicon data is mostly ambient background. The
+conclusion is methodological: **the cell set must be defined by the 10X transcriptome**
+(cell-containing droplets), with guides assigned only within those barcodes. Calling guides
+from the amplicon library in isolation — the obvious shortcut — is wrong, and would have
+silently produced a corpus with a large ambient-droplet contamination.
+
+A first strict pass (≥5 UMI, ≥50% dominant) gives 483 / 610 / 800 non-targeting cells at
+D0 / D2 / D4. Even if the transcriptome intersection raises these severalfold, they are one to
+two orders of magnitude below the 10–12K control cells per context in the Replogle corpus.
+Rank-32 covariance on a few thousand cells is where §5.4's shrinkage result becomes load-bearing:
+A3 failed on four well-estimated contexts, but shrinkage is precisely what rescues *weak*
+estimates (hepg2 λ\*=0.5, k562 λ\*=0.4), so it should be re-tested here rather than assumed dead.
+
+### Next steps for this corpus
+
+1. Extract the nine 10X files, take the cell-containing barcodes as the cell set.
+2. Intersect with guide calls; assign perturbation per cell within real droplets only.
+3. Map onto a shared gene axis; CP10k + log1p **after** subsetting (§3.4).
+4. Fit $\Sigma_{D0}, \Sigma_{D2}, \Sigma_{D4}$ on non-targeting cells.
+5. Re-run A2 as a *share*: is the context-specific fraction larger across differentiation
+   states than the 17.5% measured across cell lines? **This single number is now the
+   project's decisive experiment.**
+
+---
+
 ## 6. Ablations — the actual scientific content
 
 | # | Ablation | What it tests | Kill criterion |
