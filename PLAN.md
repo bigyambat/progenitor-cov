@@ -497,11 +497,38 @@ Three things follow, and the first two are more useful than the headline:
    verdict on *this* ontology with *these* four cell lines, and nothing more.
 
 **Consequence for the project.** The ontology was the stated mechanism by which "lineage"
-entered — and the source of the name. On this data it is not carrying weight. The honest
-options are to drop the hierarchy in favour of a learned pooling weight over all available
-contexts (which flat shrinkage already approximates, and which A2 shows is worth doing at
-all), or to obtain contexts with real lineage depth. The latter needs the X-Atlas/Pisces iPSC
-differentiation data, which is unreleased — see R-data.
+entered — and the source of the name. On this data it is not carrying weight. Either drop the
+hierarchy in favour of a learned pooling weight over all available contexts (which flat
+shrinkage already approximates, and which A2 shows is worth doing at all), or obtain contexts
+with real lineage depth.
+
+### Getting lineage depth — surveyed 2026-12-21
+
+| Dataset | Lineage structure | Perturbations | Status |
+|---|---|---|---|
+| X-Atlas/Pisces **iPSC Multi-Diff** | **10 annotated cell types** after exit from pluripotency, one experiment | 12,175 | **unreleased** |
+| GEO **GSE250378** (Sun 2026) | iPSC → NPC → neuron, **days 0 / 2 / 4** | 87 | public, 7.0 GB |
+| GEO **GSE142078** (Lalli 2020) | NDD genes through neuronal differentiation | ~13 | public, 100 MB |
+| GEO GSE150062 (Wu 2022) | neural induction, **day 8 only** | 240 | public, single stage |
+
+X-Atlas/Pisces iPSC Multi-Diff is the ideal dataset and remains out of reach: the HuggingFace
+repo is a 24.3 kB placeholder, the release-timeline issue has been open since 2026-04 with no
+answer, and — the detail that settles it — **the announced "coming soon" upload list does not
+include Multi-Diff at all** (it covers Orion HCT116/HEK293T, HepG2/iPSC validation subsets,
+and Jurkat). Planning around it would be planning around a maybe.
+
+**GSE250378 is the viable route**: CROP-seq CRISPRi over 87 autism genes sampled at three
+stages of cortical neurogenesis, 86.6K cells, with non-targeting controls at each stage — so
+Σ is estimable per stage and the same perturbations are measured across stages. That is the
+structure A3 actually needs: a progenitor→differentiated axis rather than four unrelated
+cancer lines.
+
+Its limits should be stated up front. 87 perturbations (vs 1,857 here), three closely-spaced
+timepoints, and a CROP-seq gene panel that will not match PIE's 6,642-gene axis. It therefore
+cannot join the PIE benchmark; it is a **separate companion experiment** whose only job is to
+answer whether hierarchical shrinkage beats flat pooling when a real lineage axis exists.
+Scoped as such, a negative result there would be genuinely decisive for the lineage claim,
+and a positive one would restore the hierarchy on honest evidence.
 
 A caveat on the numbers: λ is selected on the same responses it is scored on, which flatters
 every row equally. The *comparison* between flat and hierarchical is unaffected, since both
@@ -517,12 +544,83 @@ a statistical artefact.
 
 ---
 
+## 5.5 Stage 3 results — first learned model, measured 2026-12-21
+
+### The model
+
+The smallest thing that could possibly work, deliberately: the perturbation consensus plus a
+**single fitted scalar** on the standardized linear-response channel,
+$\hat{y}_{c,p} = \bar{y}_p + w \cdot \mathrm{std}(-\Sigma_c[:, p])$, one scalar per output
+head (DE score, LFC, Δp). Three free parameters in total. It cannot win by capacity or by
+tuning. Code in `progenitor_cov/evaluate/models.py`, driver `scripts/model.py`.
+
+`w` is fitted on residuals against a **leave-one-out** consensus. With the plain consensus a
+training row contributes to the target it is fitted against, the residual is shrunk toward
+zero by construction, and `w` is biased downward. Test rows use the full training consensus.
+Pinned by `tests/test_models.py::TestLeaveOneOut`.
+
+### Results, `unseen_ctx`, rank 32
+
+| model | AUPRC | ρ LFC | ρ eff | ρ n-sig |
+|---|---|---|---|---|
+| global_mean | 0.2349 | 0.3504 | 0.2161 | — |
+| pert_mean | 0.2533 | 0.5865 | 0.2234 | 0.7021 |
+| context_shift | 0.2533 | 0.4895 | 0.2234 | 0.7021 |
+| **cov_model** | **0.3427** | **0.5937** | **0.2269** | **0.7295** |
+| A1 diagonal only | 0.2916 | 0.5866 | 0.2234 | 0.7234 |
+| A2 swapped context | 0.3364 | 0.5902 | 0.2235 | 0.7298 |
+
+AUPRC +0.0894 over `pert_mean` (+35% relative), from three parameters. That lands on
+Rhaister-O's published 0.344 and closes roughly half the distance to PIE's 0.424.
+
+### Two caveats that the headline number hides
+
+**1. A third of the gain is the knocked-down gene itself.** The target gene is truly DE in
+95.5% of rows, and the channel's entry at the target is $-\mathrm{var}(p)$ — a large
+magnitude that ranks it first. Excluding the target gene from the AUPRC: `pert_mean` 0.1966,
+`cov_model` 0.2535. So the gain splits +0.0319 "the knocked-down gene goes down" and
+**+0.0569 genuine off-target structure**. A1 agrees from the other direction: killing the
+off-diagonal costs 0.3427 → 0.2916.
+
+**2. Only 17.5% of the gain is context-specific.** Contrasting own covariance against the
+*mean* of the three wrong ones (the unbiased comparator, per §5.4):
+
+| | AUPRC | gain over `pert_mean` |
+|---|---|---|
+| own covariance | 0.3412 | +0.0888 |
+| wrong covariance | 0.3256 | +0.0732 |
+| **own − wrong** | **+0.0156** | 95% CI [+0.0140, +0.0172] |
+
+A2 **passes** on the trained model — the CI excludes zero — but it passes weakly. Five sixths
+of what the covariance channel buys is gene–gene structure shared across all four cell lines
+(co-expression modules that are not context-specific at all); only one sixth is the
+context-specificity this project is premised on. The parameter-free A2 (+0.0244) did not
+reveal this because it had no consensus to compare against and so could not separate "the
+covariance helps" from "*this* covariance helps".
+
+### What this means for the thesis
+
+The honest reading: **conditioning on covariance works; conditioning on the *right context's*
+covariance is a small effect.** The project's central claim is not refuted, but on four
+immortalized cell lines its measured size is +0.0156 AUPRC, not the bulk of +0.0888. This is
+consistent with A3's failure — four lines spanning two lineages simply do not differ much.
+It raises the stakes on the GSE250378 differentiation series (§5.4, "Getting lineage depth"):
+genuinely distinct differentiation states are where the context-specific share should grow,
+and if it does not grow there, the premise is in real trouble.
+
+Not yet done: this is a linear scalar, not a network. The remaining capacity question is
+whether a learned nonlinear head extracts more *context-specific* signal or merely more
+*shared* signal — the latter would raise AUPRC while making the thesis weaker, so A2's
+**share** must be reported alongside every future improvement, not just its significance.
+
+---
+
 ## 6. Ablations — the actual scientific content
 
 | # | Ablation | What it tests | Kill criterion |
 |---|---|---|---|
-| A1 | $\Sigma_c \to \mathrm{diag}(\Sigma_c)$ | CIPHER's 11× test, replicated inside a neural model | — |
-| A2 | ~~$\Sigma_c$ swapped for another context's $\Sigma$~~ **passed (parameter-free)** | Whether the gain is context-*specific* or just "covariance is nice" | ✅ +0.0244, 95% CI [+0.0214, +0.0274]; re-run on the trained net |
+| A1 | ~~$\Sigma_c \to \mathrm{diag}(\Sigma_c)$~~ **done** | CIPHER's 11× test, replicated inside a model | Off-diagonal is worth +0.0511 AUPRC (0.3427 → 0.2916) |
+| A2 | ~~$\Sigma_c$ swapped for another context's $\Sigma$~~ **passed twice, weakly** | Whether the gain is context-*specific* or just "covariance is nice" | ⚠️ parameter-free +0.0244; **on the fitted model +0.0156, but only 17.5% of the total gain** |
 | A3 | ~~Flat vs hierarchical shrinkage~~ **failed** | Whether lineage pooling helps | ❌ hierarchical − flat = −0.0008; ontology earns nothing on 4 lines |
 | A4 | ~~Rank sweep~~ **done** | Is the ~3-mode claim right? | Answered: optimum is $r = 16$–$32$, not 256 |
 | A5 | Shot-noise correction on/off | Estimator robustness | — |
@@ -531,7 +629,10 @@ a statistical artefact.
 
 A2 decides whether this project is real. It was run in week 1, before the neural module exists,
 on the parameter-free linear-response predictor -- the cleanest form of the test, with no model
-to absorb the difference. It passed. It must be repeated on the trained network.
+to absorb the difference. It passed. It was then repeated on the fitted model (§5.5) and passed
+again, but at only 17.5% of the total covariance gain. **A2 must be reported as a share, not
+just a significance test**: a larger model that raises AUPRC by absorbing more context-*invariant*
+co-expression structure would make the headline better and the thesis worse.
 
 ---
 
