@@ -940,6 +940,44 @@ Two honest caveats on this specific test:
 that no better *public* corpus exists — but it has not been independently replicated, and the
 write-up must say so.
 
+### The rigorous replication, with the authors' SCEPTRE statistics — same null, and now explained
+
+Caveat 1 above has been discharged. `processed.zip` was downloaded and
+`scripts/depmap_a2_sceptre.py` repeats the test on the published statistics rather than our
+pseudobulk: `zscore_matrix.csv` (SCEPTRE z-scores, 22,966 genes × 1,440 line-target columns)
+and `fdr_matrix.csv`, which supplies **real DE calls** — so AUPRC is measured against genuine
+significance rather than a threshold on |effect|. 6,621 of the 6,642 benchmark genes are
+present.
+
+| metric | consensus | own Σ | wrong Σ | own − wrong |
+|---|---|---|---|---|
+| AUPRC (real DE calls) | 0.3202 | 0.3204 | 0.3202 | +0.0002 [−0.0000, +0.0005] |
+| Spearman over significant genes | 0.7258 | 0.7260 | 0.7257 | +0.0003 [−0.0001, +0.0008] |
+
+**The null replicates.** The covariance channel moves nothing (+0.0002) with properly computed
+responses and real DE labels, so §5.7's result was not an artifact of our preprocessing. The
+printed shares (98.8%, 189.1%) are again ratios over numerically zero denominators and must
+not be quoted.
+
+**Why this corpus cannot test A2, and it is the experimental design rather than the depth.**
+Consensus alone reaches **ρ = 0.726** here against **0.587** on Replogle. The DepMap library
+was chosen for *fitness* effects — common essentials, selective dependencies, high-variance
+dependencies — and the responses that are large enough to analyse are the strongly
+reproducible ones. Only 53 targets and 206 rows survive the "≥10 DE genes, present in ≥2
+lines" requirement, and those surviving targets are enriched for Strong dependencies (12 of
+41, 29%) relative to the targets that fail it (6 of 55, 11%). Selective dependencies — the
+context-dependent ones, which are exactly what A2 needs — produce DE in too few lines to form
+a cross-context consensus at all, so they are filtered out by the very requirement that makes
+the test well-posed.
+
+In short: **a near-perfect consensus leaves no residual for a covariance correction to
+explain.** A corpus can only test context-specificity if its perturbations actually behave
+differently across contexts *and* are measurable in enough contexts to build a consensus.
+DepMap's design puts those two requirements in direct conflict.
+
+This is now a settled negative, and the write-up should present it as a constraint on what
+public data can currently answer rather than as a weakness of the method.
+
 ---
 
 ## 6. Ablations — the actual scientific content

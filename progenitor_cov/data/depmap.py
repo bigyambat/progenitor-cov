@@ -27,7 +27,13 @@ from progenitor_cov.data.controls import _make_unique, normalize_cp10k_log1p
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["LineResponses", "assign_guides", "build_responses", "real_barcodes"]
+__all__ = [
+	"LineResponses",
+	"assign_guides",
+	"build_responses",
+	"control_matrix",
+	"real_barcodes",
+]
 
 MIN_GUIDE_UMI = 10
 MIN_DOMINANCE = 0.5
@@ -164,3 +170,41 @@ def build_responses(
 		control_mean=control_mean,
 		n_control=n_control,
 	)
+
+
+def control_matrix(
+	expression: Path,
+	assignment: dict[str, str],
+	genes: list[str],
+	max_cells: int = 4000,
+	seed: int = 0,
+) -> np.ndarray:
+	"""Normalized control-cell expression on ``genes``, for covariance estimation."""
+	import h5py
+
+	with h5py.File(expression, "r") as handle:
+		matrix = handle["matrix"]
+		stored = [b.decode().split("-")[0] for b in matrix["barcodes"][:]]
+		symbols = _make_unique(
+			np.array([n.decode() for n in matrix["features/name"][:]], dtype=object)
+		)
+		wanted = {gene: i for i, gene in enumerate(genes)}
+		column = np.array([wanted.get(s, -1) for s in symbols])
+		rows = [i for i, b in enumerate(stored) if assignment.get(b) == CONTROL]
+		if not rows:
+			raise ValueError(f"no control cells in {expression.name}")
+		if len(rows) > max_cells:
+			rows = list(np.random.default_rng(seed).choice(rows, max_cells, replace=False))
+		pointer = matrix["indptr"][:]
+		data, indices = matrix["data"], matrix["indices"]
+		out = np.zeros((len(rows), len(genes)), dtype=np.float32)
+		for slot, cell in enumerate(sorted(rows)):
+			lo, hi = int(pointer[cell]), int(pointer[cell + 1])
+			if hi <= lo:
+				continue
+			mapped = column[indices[lo:hi]]
+			keep = mapped >= 0
+			if np.any(keep):
+				out[slot, mapped[keep]] = data[lo:hi][keep]
+	normalize_cp10k_log1p(out)
+	return out.astype(np.float64)

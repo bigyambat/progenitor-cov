@@ -95,3 +95,57 @@ class TestThresholds:
 		values[7] = 500
 		path = _write(tmp_path / "x.filt", barcodes, {"OR4D2_v1_g1": values})
 		assert control_barcodes(path, [barcodes[7]]) == [barcodes[7]]
+
+
+class TestAssignGuides:
+	"""`assign_guides` is the module-level version used by both DepMap analyses."""
+
+	def test_assigns_target_gene_and_control_label(self, tmp_path: Path):
+		from progenitor_cov.data.depmap import CONTROL, assign_guides
+
+		path = _write(
+			tmp_path / "x.filt",
+			["AAA", "BBB"],
+			{"OR4D2_v1_g1": [100, 0], "TP53_v1_g1": [0, 100]},
+		)
+		assert assign_guides(path, ["AAA", "BBB"]) == {"AAA": CONTROL, "BBB": "TP53"}
+
+	def test_strips_guide_suffix_to_gene(self, tmp_path: Path):
+		from progenitor_cov.data.depmap import assign_guides
+
+		path = _write(tmp_path / "x.filt", ["AAA"], {"MYC_v2_g3": [100]})
+		assert assign_guides(path, ["AAA"]) == {"AAA": "MYC"}
+
+	def test_cells_outside_the_called_list_are_absent(self, tmp_path: Path):
+		from progenitor_cov.data.depmap import assign_guides
+
+		path = _write(tmp_path / "x.filt", ["AAA", "BBB"], {"MYC_v1_g1": [100, 100]})
+		assert set(assign_guides(path, ["BBB"])) == {"BBB"}
+
+	def test_spread_out_cell_is_unassigned(self, tmp_path: Path):
+		from progenitor_cov.data.depmap import assign_guides
+
+		rows = {"MYC_v1_g1": [50], "TP53_v1_g1": [40]}
+		rows.update({f"G{i}_v1_g1": [10] for i in range(5)})
+		path = _write(tmp_path / "x.filt", ["AAA"], rows)
+		assert assign_guides(path, ["AAA"]) == {}
+
+	def test_exact_tie_resolves_to_the_first_guide(self, tmp_path: Path):
+		"""Documents a wart rather than endorsing it.
+
+		The dominance threshold is inclusive, so a perfect 50/50 split passes and ``argmax``
+		breaks the tie by position. At the >=10 UMI floor such exact ties are vanishingly
+		rare, and requiring strictly more than half would change already-reported results for
+		no measurable gain -- but an assignment here is not evidence of a real
+		single-guide cell.
+		"""
+		from progenitor_cov.data.depmap import assign_guides
+
+		path = _write(tmp_path / "x.filt", ["AAA"], {"MYC_v1_g1": [50], "TP53_v1_g1": [50]})
+		assert assign_guides(path, ["AAA"]) == {"AAA": "MYC"}
+
+	def test_no_called_cells_returns_empty(self, tmp_path: Path):
+		from progenitor_cov.data.depmap import assign_guides
+
+		path = _write(tmp_path / "x.filt", ["AAA"], {"MYC_v1_g1": [100]})
+		assert assign_guides(path, []) == {}
