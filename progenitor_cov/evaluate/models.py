@@ -34,7 +34,9 @@ from progenitor_cov.evaluate.baselines import Prediction
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["LinearResponseResidual"]
+__all__ = ["LinearResponseResidual", "RidgeResidual"]
+
+BLOCK = 256
 
 
 def _standardize(values: np.ndarray) -> np.ndarray:
@@ -172,3 +174,112 @@ class LinearResponseResidual:
 			lfc=self._consensus(bench, rows, "lfc") + self.weights_["lfc"] * channel,
 			delta_p=self._consensus(bench, rows, "dp") + self.weights_["dp"] * channel,
 		)
+
+
+class RidgeResidual(LinearResponseResidual):
+	r"""Strict generalization of :class:`LinearResponseResidual` to several features.
+
+	The scalar model fits one coefficient on the linear-response channel. This one fits a
+	ridge regression on a small basis that includes that channel plus nonlinear transforms of
+	it and two context descriptors the scalar model cannot express:
+
+	====================  ===================================================================
+	``channel``           standardized :math:`-\Sigma_c[:, p]` -- the scalar model's feature
+	``signed_sqrt``       :math:`\mathrm{sign}(x)\sqrt{|x|}` -- compresses the target spike
+	``cubed``             :math:`x^3` -- sharpens it instead
+	``control_mean``      context's control expression per gene
+	``log_variance``      context's per-gene variance, the diagonal of :math:`\Sigma_c`
+	``channel_x_mean``    interaction: response weighted by how expressed the gene is
+	``bias``              intercept
+	====================  ===================================================================
+
+	Setting every coefficient but ``channel`` and ``bias`` to zero recovers the scalar model,
+	so this can only do better **in training**; whether it does better on held-out contexts is
+	the question. ``control_mean`` and ``log_variance`` matter for a specific reason: they are
+	the context's own first and second moments, so if added capacity helps mainly by
+	exploiting *those*, the gain is context-specific in a way the shared co-expression
+	structure is not -- which is exactly the 17.5% problem from the scalar model.
+
+	The design matrix is never materialized: ``n_rows * n_genes * n_features`` is terabytes at
+	benchmark scale, so :math:`X^\top X` and :math:`X^\top r` are accumulated over row blocks.
+	"""
+
+	name = "ridge_residual"
+	FEATURES = (
+		"channel",
+		"signed_sqrt",
+		"cubed",
+		"control_mean",
+		"log_variance",
+		"channel_x_mean",
+		"bias",
+	)
+
+	def __init__(self, covariances, swap=None, diagonal_only=False, alpha: float = 1.0):
+		super().__init__(covariances, swap=swap, diagonal_only=diagonal_only)
+		self.alpha = alpha
+
+	def _design(self, bench: Benchmark, rows: np.ndarray) -> np.ndarray:
+		"""``(len(rows), n_genes, n_features)`` for one block of rows."""
+		channel = self._channel(bench, rows)
+		row_meta = {row: (ctx, pert) for (ctx, pert), row in bench.row_index().items()}
+		means = np.empty_like(channel)
+		logvar = np.empty_like(channel)
+		for i, row in enumerate(rows):
+			context, _ = row_meta[int(row)]
+			cov = self._covariance_for(context)
+			means[i] = cov.mean
+			logvar[i] = np.log(np.maximum(cov.variances(), 1e-8))
+		means = _standardize(means)
+		logvar = _standardize(logvar)
+		return np.stack(
+			[
+				channel,
+				np.sign(channel) * np.sqrt(np.abs(channel)),
+				channel**3,
+				means,
+				logvar,
+				channel * means,
+				np.ones_like(channel),
+			],
+			axis=-1,
+		)
+
+	def fit(self, bench: Benchmark, train_rows: np.ndarray) -> RidgeResidual:
+		super().fit(bench, train_rows)  # sets consensus bookkeeping and the scalar weights
+		n_feat = len(self.FEATURES)
+		gram = np.zeros((n_feat, n_feat))
+		rhs = {key: np.zeros(n_feat) for key in ("lfc", "dp", "de")}
+		truth = {
+			"lfc": bench.lfc_true,
+			"dp": bench.delta_p,
+			"de": bench.de_mask().astype(np.float64),
+		}
+		for start in range(0, train_rows.size, BLOCK):
+			block = train_rows[start : start + BLOCK]
+			design = self._design(bench, block).reshape(-1, n_feat)
+			gram += design.T @ design
+			for key, source in truth.items():
+				consensus = self._consensus_leave_one_out(bench, block, key)
+				rhs[key] += design.T @ (source[block] - consensus).reshape(-1)
+		scale = gram.shape[0] * self.alpha * np.trace(gram) / max(n_feat, 1)
+		regularized = gram + np.eye(n_feat) * (scale / gram.shape[0])
+		self.coefficients_ = {k: np.linalg.solve(regularized, v) for k, v in rhs.items()}
+		logger.info(
+			"[ridge] channel coefficients lfc=%+.4f dp=%+.4f de=%+.4f",
+			self.coefficients_["lfc"][0],
+			self.coefficients_["dp"][0],
+			self.coefficients_["de"][0],
+		)
+		return self
+
+	def predict(self, bench: Benchmark, rows: np.ndarray) -> Prediction:
+		out = {}
+		for key in ("lfc", "dp", "de"):
+			out[key] = self._consensus(bench, rows, key)
+		for start in range(0, rows.size, BLOCK):
+			block = rows[start : start + BLOCK]
+			design = self._design(bench, block)
+			for key in out:
+				out[key][start : start + block.size] += design @ self.coefficients_[key]
+		return Prediction(de_score=out["de"], lfc=out["lfc"], delta_p=out["dp"])

@@ -608,10 +608,66 @@ It raises the stakes on the GSE250378 differentiation series (§5.4, "Getting li
 genuinely distinct differentiation states are where the context-specific share should grow,
 and if it does not grow there, the premise is in real trouble.
 
-Not yet done: this is a linear scalar, not a network. The remaining capacity question is
-whether a learned nonlinear head extracts more *context-specific* signal or merely more
-*shared* signal — the latter would raise AUPRC while making the thesis weaker, so A2's
-**share** must be reported alongside every future improvement, not just its significance.
+### The gain does not survive the harder regimes
+
+Same model, all three regimes, with ablations:
+
+| regime | pert_mean AUPRC | cov_model AUPRC | pert_mean ρ LFC | cov_model ρ LFC | A1 diag-only ρ LFC |
+|---|---|---|---|---|---|
+| `unseen_ctx` | 0.2533 | **0.3427** | 0.5865 | 0.5937 | 0.5866 |
+| `unseen_pert` | 0.2643 | 0.2670 | 0.3795 | 0.4973 | **0.5053** |
+| `unseen_ctx_pert` | 0.2341 | 0.2366 | 0.3457 | 0.4635 | **0.4659** |
+
+In both unseen-perturbation regimes `pert_mean` collapses onto `global_mean` exactly, as it
+must — there are no training rows for the held-out perturbation, so the consensus falls back
+to the global average. The covariance channel is then the *only* perturbation-specific
+signal available, and it lifts ρ LFC by ~0.118. But **the diagonal-only ablation does it
+slightly better** (0.5053 vs 0.4973; 0.4659 vs 0.4635). The entire unseen-perturbation gain
+is "the knocked-down gene goes down", and the off-diagonal structure is a small net
+*liability* there. AUPRC gains are +0.0027 and +0.0025 — nothing.
+
+So the headline 0.3427 is specific to `unseen_ctx`, the one regime where a consensus exists
+for the covariance to correct. That is worth stating plainly rather than quoting the best
+regime.
+
+### Capacity is not the bottleneck
+
+`RidgeResidual` generalizes the scalar to seven features — the channel, two nonlinear
+transforms of it (signed-sqrt, cubed), the context's control mean and log-variance, an
+interaction, and a bias — fitted by ridge on blockwise-accumulated normal equations (the full
+design matrix would be ~2 TB). Setting all but channel and bias to zero recovers the scalar
+model exactly, pinned by `test_first_feature_is_the_scalar_models_channel`.
+
+| model | AUPRC | ρ LFC | ρ n-sig |
+|---|---|---|---|
+| pert_mean | 0.2533 | 0.5865 | 0.7021 |
+| scalar (1 feature) | 0.3427 | **0.5937** | **0.7295** |
+| ridge (7 features) | **0.3466** | 0.5867 | 0.7267 |
+| ridge, A2 swapped | 0.3346 | 0.5867 | 0.7274 |
+
+Seven times the parameters buys **+0.0039 AUPRC and a *worse* ρ LFC**. Capacity is not what
+is limiting this model, which is direct evidence against "add a bigger network" as the next
+move: a deep head would be optimizing against the same exhausted signal. (One encouraging
+detail: ridge's A2 gap is 0.0120 versus the scalar's 0.0063 — adding the context's own first
+and second moments as explicit features did increase the context-specific share, which is the
+only lever here that moved it in the right direction.)
+
+### What this means for the thesis
+
+The honest reading: **conditioning on covariance works; conditioning on the *right context's*
+covariance is a small effect; and more capacity does not help.** Taken with A3's failure, the
+consistent story is that four immortalized cell lines do not differ enough for
+context-specificity to be worth much, and no amount of modelling will manufacture that
+difference. The binding constraint is biological diversity in the training corpus, not
+architecture.
+
+This puts essentially the whole weight of the project on the GSE250378 differentiation series
+(§5.4): genuinely distinct differentiation states are where the context-specific share should
+grow. If it does not grow there, the premise is refuted and that is the paper.
+
+A2's **share** must be reported alongside every future improvement, not just its
+significance: a larger model that raised AUPRC by absorbing more context-*invariant*
+co-expression would improve the headline and weaken the thesis.
 
 ---
 

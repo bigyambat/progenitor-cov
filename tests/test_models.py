@@ -12,7 +12,11 @@ import numpy as np
 import pytest
 
 from progenitor_cov.covariance import LowRankCovariance
-from progenitor_cov.evaluate.models import LinearResponseResidual, _standardize
+from progenitor_cov.evaluate.models import (
+	LinearResponseResidual,
+	RidgeResidual,
+	_standardize,
+)
 
 
 class _FakeBenchmark:
@@ -153,3 +157,73 @@ class TestFitAndPredict:
 		bench = _bench()
 		with pytest.raises(AttributeError):
 			LinearResponseResidual(_covs()).predict(bench, np.array([0]))
+
+
+class TestRidgeResidual:
+	def test_design_matrix_shape_matches_feature_list(self):
+		bench, model = _bench(), RidgeResidual(_covs())
+		design = model._design(bench, np.array([0, 1]))
+		assert design.shape == (2, bench.n_genes, len(RidgeResidual.FEATURES))
+
+	def test_first_feature_is_the_scalar_models_channel(self):
+		"""Ridge must be a strict generalization: feature 0 is exactly the scalar feature."""
+		bench, covs = _bench(), _covs()
+		rows = np.array([0, 1])
+		assert np.allclose(
+			RidgeResidual(covs)._design(bench, rows)[..., 0],
+			LinearResponseResidual(covs)._channel(bench, rows),
+		)
+
+	def test_bias_feature_is_constant(self):
+		bench = _bench()
+		design = RidgeResidual(_covs())._design(bench, np.array([0, 1]))
+		assert np.allclose(design[..., RidgeResidual.FEATURES.index("bias")], 1.0)
+
+	def test_block_size_does_not_change_the_fit(self):
+		"""The normal equations are accumulated over row blocks; chunking must be exact."""
+		import progenitor_cov.evaluate.models as mod
+
+		bench, rows = _bench(), np.array([0, 1, 2, 3])
+		original = mod.BLOCK
+		try:
+			mod.BLOCK = 1
+			chunked = RidgeResidual(_covs()).fit(bench, rows).coefficients_
+			mod.BLOCK = 1000
+			whole = RidgeResidual(_covs()).fit(bench, rows).coefficients_
+		finally:
+			mod.BLOCK = original
+		for key in chunked:
+			assert np.allclose(chunked[key], whole[key], atol=1e-8)
+
+	def test_block_size_does_not_change_predictions(self):
+		import progenitor_cov.evaluate.models as mod
+
+		bench, rows = _bench(), np.array([0, 1, 2, 3])
+		original = mod.BLOCK
+		try:
+			model = RidgeResidual(_covs()).fit(bench, rows)
+			mod.BLOCK = 1
+			a = model.predict(bench, rows).lfc
+			mod.BLOCK = 1000
+			b = model.predict(bench, rows).lfc
+		finally:
+			mod.BLOCK = original
+		assert np.allclose(a, b, atol=1e-10)
+
+	def test_zero_coefficients_reduce_to_consensus(self):
+		bench, rows = _bench(), np.array([0, 1, 2, 3])
+		model = RidgeResidual(_covs()).fit(bench, rows)
+		model.coefficients_ = {
+			k: np.zeros(len(RidgeResidual.FEATURES)) for k in model.coefficients_
+		}
+		assert np.allclose(model.predict(bench, rows).lfc, model._consensus(bench, rows, "lfc"))
+
+	def test_stronger_regularization_shrinks_coefficients(self):
+		bench, rows = _bench(), np.array([0, 1, 2, 3])
+		weak = RidgeResidual(_covs(), alpha=1e-6).fit(bench, rows).coefficients_["lfc"]
+		strong = RidgeResidual(_covs(), alpha=1e6).fit(bench, rows).coefficients_["lfc"]
+		assert np.linalg.norm(strong) < np.linalg.norm(weak)
+
+	def test_coefficients_are_finite(self):
+		model = RidgeResidual(_covs()).fit(_bench(), np.array([0, 1, 2, 3]))
+		assert all(np.all(np.isfinite(v)) for v in model.coefficients_.values())
